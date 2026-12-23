@@ -1,0 +1,135 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-burgundy-50: #fcf3f5;
+  --color-burgundy-100: #f8e4e8;
+  --color-burgundy-200: #f1cdd4;
+  --color-burgundy-500: #b2243a;
+  --color-burgundy-600: #961b2f;
+  --color-burgundy-700: #7c1627;
+  --color-burgundy-800: #61111e;
+  --color-burgundy-900: #490d17;
+  --color-accent-red: #c92a2a;
+}
+
+:root {
+  color-scheme: light;
+}
+
+:root.dark {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
+
+/* Custom subtle scrollbars */
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.35);
+  border-radius: 3px;
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.55);
+}
+
+/* Paper background patterns (transparent overlays so solid/gradient/image shows through) */
+.paper-grid {
+  background-image:
+    linear-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(100, 116, 139, 0.22) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+.paper-fine {
+  background-image:
+    linear-gradient(rgba(71, 85, 105, 0.24) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(71, 85, 105, 0.24) 1px, transparent 1px),
+    linear-gradient(rgba(100, 116, 139, 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(100, 116, 139, 0.12) 1px, transparent 1px);
+  background-size: 64px 64px, 64px 64px, 16px 16px, 16px 16px;
+}
+.paper-ruled {
+  background-image: linear-gradient(rgba(100, 116, 139, 0.28) 1px, transparent 1px);
+  background-size: 100% 34px;
+}
+.paper-english4 {
+  background-image:
+    linear-gradient(transparent 0px, transparent 10px, rgba(224, 158, 168, 0.65) 10px, rgba(224, 158, 168, 0.65) 11px, transparent 11px, transparent 22px, rgba(147, 180, 220, 0.65) 22px, rgba(147, 180, 220, 0.65) 23px, transparent 23px, transparent 34px, rgba(147, 180, 220, 0.65) 34px, rgba(147, 180, 220, 0.65) 35px, transparent 35px, transparent 46px, rgba(224, 158, 168, 0.65) 46px, rgba(224, 158, 168, 0.65) 47px, transparent 47px, transparent 60px);
+  background-size: 100% 60px;
+}
+.paper-dots {
+  background-image: radial-gradient(rgba(100, 116, 139, 0.42) 1.4px, transparent 1.4px);
+  background-size: 28px 28px;
+}
+.paper-stave {
+  background-image:
+    linear-gradient(transparent 0px, transparent 18px, rgba(100, 116, 139, 0.55) 18px, rgba(100, 116, 139, 0.55) 19px, transparent 19px, transparent 26px, rgba(100, 116, 139, 0.55) 26px, rgba(100, 116, 139, 0.55) 27px, transparent 27px, transparent 34px, rgba(100, 116, 139, 0.55) 34px, rgba(100, 116, 139, 0.55) 35px, transparent 35px, transparent 42px, rgba(100, 116, 139, 0.55) 42px, rgba(100, 116, 139, 0.55) 43px, transparent 43px, transparent 50px, rgba(100, 116, 139, 0.55) 50px, rgba(100, 116, 139, 0.55) 51px, transparent 51px, transparent 84px);
+  background-size: 100% 84px;
+}
+.paper-chess {
+  background-image:
+    linear-gradient(45deg, rgba(100, 116, 139, 0.14) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(100, 116, 139, 0.14) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(100, 116, 139, 0.14) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(100, 116, 139, 0.14) 75%);
+  background-size: 48px 48px;
+  background-position: 0 0, 0 24px, 24px -24px, -24px 0px;
+}
+.paper-blank {
+  background-image: none;
+}
+
+.paper-on-dark.paper-grid {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.14) 1px, transparent 1px);
+}
+.paper-on-dark.paper-fine {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.16) 1px, transparent 1px),
+    linear-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+}
+.paper-on-dark.paper-ruled {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.18) 1px, transparent 1px);
+}
+.paper-on-dark.paper-dots {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.28) 1.4px, transparent 1.4px);
+}
+.paper-on-dark.paper-chess {
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.09) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.09) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.09) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.09) 75%);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

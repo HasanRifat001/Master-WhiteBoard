@@ -1,0 +1,5 @@
+{
+  "name": "Tutor's Tracker",
+  "description": "A comprehensive student management system for tutors to track attendance, classes, and payments with automated notifications.",
+  "requestFramePermissions": ["microphone"]
+}

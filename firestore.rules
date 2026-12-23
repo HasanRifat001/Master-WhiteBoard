@@ -1,0 +1,234 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Hardened Global Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isNonNegNumber(v) {
+      return (v is int || v is float) && v >= 0 && v <= 1000000;
+    }
+    function isEpochMs(v) {
+      return v is int && v >= 0 && v <= 9999999999999;
+    }
+    function isOwnsBatch(batchId) {
+      return exists(/databases/$(database)/documents/tutor_batches/$(batchId))
+        && get(/databases/$(database)/documents/tutor_batches/$(batchId)).data.ownerId == request.auth.uid;
+    }
+    function isOwnsStudent(studentId) {
+      return exists(/databases/$(database)/documents/tutor_students/$(studentId))
+        && get(/databases/$(database)/documents/tutor_students/$(studentId)).data.ownerId == request.auth.uid;
+    }
+    function isValidIdArray(arr) {
+      return arr is list
+        && arr.size() <= 200
+        && (arr.size() == 0 || (arr[0] is string && isValidId(arr[0])));
+    }
+
+    // ---- Validation Blueprints (synced with firebase-blueprint.json) ----
+    function isValidBatch(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'subject', 'schedule', 'defaultFee', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'subject', 'schedule', 'defaultFee', 'active', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40
+        && data.schedule is string && data.schedule.size() <= 120
+        && isNonNegNumber(data.defaultFee)
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll([
+          'ownerId', 'batchId', 'name', 'address', 'school', 'email',
+          'studentPhone', 'parentPhone', 'monthlyFee', 'joinedAt', 'deletedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'batchId', 'name', 'address', 'school', 'email',
+          'studentPhone', 'parentPhone', 'monthlyFee', 'joinedAt', 'deletedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.batchId is string && isValidId(data.batchId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.address is string && data.address.size() <= 240
+        && data.school is string && data.school.size() <= 140
+        && data.email is string && data.email.size() <= 140
+        && data.studentPhone is string && data.studentPhone.size() <= 30
+        && data.parentPhone is string && data.parentPhone.size() >= 1 && data.parentPhone.size() <= 30
+        && isNonNegNumber(data.monthlyFee)
+        && data.joinedAt is string && data.joinedAt.size() == 10 && data.joinedAt.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isEpochMs(data.deletedAt)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSession(data) {
+      return data.keys().hasAll([
+          'ownerId', 'batchId', 'date', 'held', 'topic', 'mcqRoomUrl',
+          'presentIds', 'absentIds', 'notifiedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'batchId', 'date', 'held', 'topic', 'mcqRoomUrl',
+          'presentIds', 'absentIds', 'notifiedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.batchId is string && isValidId(data.batchId)
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.held is bool
+        && data.topic is string && data.topic.size() <= 200
+        && data.mcqRoomUrl is string && data.mcqRoomUrl.size() <= 300
+        && isValidIdArray(data.presentIds)
+        && isValidIdArray(data.absentIds)
+        && isEpochMs(data.notifiedAt)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'ownerId', 'studentId', 'month', 'totalFee', 'paidAmount',
+          'paidDate', 'note', 'lastRemindedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'studentId', 'month', 'totalFee', 'paidAmount',
+          'paidDate', 'note', 'lastRemindedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.studentId is string && isValidId(data.studentId)
+        && data.month is string && data.month.size() == 7 && data.month.matches('^\\d{4}-\\d{2}$')
+        && isNonNegNumber(data.totalFee)
+        && isNonNegNumber(data.paidAmount)
+        && data.paidDate is string && data.paidDate.size() <= 20
+        && data.note is string && data.note.size() <= 200
+        && isEpochMs(data.lastRemindedAt)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Coaching Batches ----
+    match /tutor_batches/{batchId} {
+      allow get: if isVerifiedUser() && isValidId(batchId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(batchId)
+        && isValidBatch(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(batchId)
+        && isValidBatch(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subject', 'schedule', 'defaultFee', 'active', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(batchId) && existing().ownerId == request.auth.uid;
+    }
+
+    // ---- Students (Strict Owner-Only PII Isolation) ----
+    match /tutor_students/{studentId} {
+      allow get: if isVerifiedUser() && isValidId(studentId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwnsBatch(incoming().batchId);
+      allow update: if isVerifiedUser()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt', 'updatedAt'])
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'batchId', 'name', 'address', 'school', 'email',
+              'studentPhone', 'parentPhone', 'monthlyFee', 'joinedAt', 'deletedAt', 'updatedAt'
+            ])
+            && (incoming().batchId == existing().batchId || isOwnsBatch(incoming().batchId))
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(studentId) && existing().ownerId == request.auth.uid;
+    }
+
+    // ---- Actual Conducted Class Sessions & Attendance ----
+    match /tutor_sessions/{sessionId} {
+      allow get: if isVerifiedUser() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidSession(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwnsBatch(incoming().batchId);
+      allow update: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidSession(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().batchId == existing().batchId
+        && incoming().date == existing().date
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['held', 'topic', 'mcqRoomUrl', 'presentIds', 'absentIds', 'notifiedAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['notifiedAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['mcqRoomUrl', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+    }
+
+    // ---- Monthly Fee Payments ----
+    match /tutor_payments/{paymentId} {
+      allow get: if isVerifiedUser() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwnsStudent(incoming().studentId);
+      allow update: if isVerifiedUser()
+        && isValidId(paymentId)
+        && isValidPayment(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().studentId == existing().studentId
+        && incoming().month == existing().month
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['totalFee', 'paidAmount', 'paidDate', 'note', 'lastRemindedAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['lastRemindedAt', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(paymentId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

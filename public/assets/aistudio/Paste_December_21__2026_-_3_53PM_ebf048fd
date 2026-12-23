@@ -1,0 +1,264 @@
+Master Whiteboard: Full Architecture and AI Studio Build Guide
+For: Hasan (BCIC). Target: Smart Board, PC and Android classroom use. Stack: AI Studio, React, Vite, Express, Gemini.
+0. What this document is
+Your uploaded files confirm the stack: React 19, Vite, Tailwind 4, Express (server.ts), @google/genai, pdfjs-dist, jspdf, pptxgenjs, mathjs, jszip, lucide-react, and a PWA via vite-plugin-pwa. The src/ folder was never uploaded, so this guide is a blueprint, not a patch for your code. It tells AI Studio exactly what to build, in what order, and how to check each step.
+Why your current app has these problems (typical causes, to confirm in src/):
+• Pen, shape recognition, eraser and presentation UI are probably mixed in one big component with scattered state. Changing one tool breaks another.
+• Shape recognition is switched on for the normal pen, so free writing turns into shapes.
+• There is no command-based undo, no object model and no clipboard layer, so eraser, select and copy/paste are weak.
+• Tools live in one toolbar instead of per-tool panels, so presentation mode is crowded.
+The fix is structure: one document model, one tool system, one render engine. Everything below follows that.
+1. Scope by version
+Version	Contents
+v1 (classroom core)	Smooth pen, eraser (rub, stroke, area, clear), shapes, select/copy/paste, undo/redo, pages, split view, PDF import and annotation, save/open, autosave, PDF and PPTX export, ruler/compass/protractor/set squares, spotlight, screen cover, subject tool trays, Burgundy theme, Bangla and English labels
+v2 (subjects)	Math (graphs, formula editor), Physics (circuits, vectors, rays), Chemistry (periodic table, atoms, apparatus), ICT (flowcharts, logic gates, network symbols), mind map, magnifier, screen share backdrop
+v3 (advanced)	Handwriting to text (Gemini), 3D geometry, Electron desktop overlay, cloud backup, animations, PPTX import via server conversion
+2. Technology
+Keep: React 19, Vite, Tailwind 4, Express, @google/genai, pdfjs-dist, jspdf, pptxgenjs, mathjs, jszip, lucide-react, vite-plugin-pwa.
+Add (document each in README):
+• zustand: small global state store.
+• idb: IndexedDB wrapper for storage.
+• perfect-freehand: smooth, pressure-aware stroke outlines.
+• dompurify: SVG and HTML sanitizing.
+• pdf-lib: write vector annotations into the original PDF (better than flat images).
+• vitest and @playwright/test: tests.
+• express-rate-limit: protect Gemini endpoints.
+Do not touch the two AI Studio lines in vite.config.ts marked “Do not modify” (HMR switch) and “Do not remove” (copy of src/assets).
+3. Architecture (layers)
+UI Shell (React)            toolbar, panels, dialogs, theme, i18n
+  |
+Tool System                 Tool interface + registry + options panels
+  |
+Command Bus                 every change = Command (do/undo), history stack
+  |
+Document Store (zustand)    Lesson > Pages > Objects, selection, clipboard
+  |
+Render Engine               canvas layers, viewport, hit-testing
+  |
+Services                    storage, pdf, export, clipboard, gemini client
+  |
+Server (server.ts)          /api/* Gemini, image search, rate limit
+Rules: UI never edits canvas pixels. Tools never edit the store directly; they emit Commands. The renderer only reads the store.
+Folder structure
+src/
+  main.tsx  App.tsx  theme.css
+  core/        types.ts  store.ts  commands.ts  history.ts  geometry.ts  spatialIndex.ts
+  engine/      Viewport.ts  Renderer.ts  PointerPipeline.ts  strokeRender.ts
+  tools/       Tool.ts  registry.ts  PenTool.ts  HighlighterTool.ts  EraserTool.ts
+               ShapeTool.ts  SelectTool.ts  LaserTool.ts  TextTool.ts  SnipTool.ts  PanTool.ts
+  instruments/ Ruler.tsx  Compass.tsx  Protractor.tsx  SetSquare.tsx  snapping.ts
+  presentation/ Spotlight.tsx  ScreenCover.tsx  Magnifier.tsx  PresentMode.tsx
+  subjects/    registry.ts  math/  physics/  chemistry/  ict/  english/
+  pages/       PageStrip.tsx  SplitView.tsx  Thumbnails.tsx
+  io/          storage.ts  autosave.ts  pdfImport.ts  pdfExport.ts  pptxExport.ts  clipboard.ts
+  ai/          client.ts  (calls /api only)
+  i18n/        en.ts  bn.ts
+  ui/          Toolbar.tsx  Flyout.tsx  ColorPicker.tsx  ShapePicker.tsx  ContextMenu.tsx
+  assets/      symbols/ (svg)  data/elements.json
+server.ts
+4. Data model (TypeScript)
+type Pt = { x: number; y: number; p?: number };      // page units, p = pressure 0..1
+type Base = { id: string; z: number; locked?: boolean; groupId?: string };
+
+type Stroke = Base & { kind: 'stroke'; pen: 'marker'|'pencil'|'soft'|'brush'|'calligraphy'|'highlighter';
+  color: string; size: number; opacity: number; pts: Pt[] };
+type Shape  = Base & { kind: 'shape'; shape: ShapeId; a: Pt; b: Pt; stroke: string; fill?: string;
+  width: number; dash?: number[]; rotation?: number };
+type TextBox = Base & { kind: 'text'; x: number; y: number; w: number; text: string; font: string; size: number; color: string };
+type ImageObj = Base & { kind: 'image'; assetId: string; x: number; y: number; w: number; h: number; rotation?: number };
+type Widget = Base & { kind: 'widget'; type: 'graph'|'periodic'|'circuit'|'atom'|'table'; props: unknown; x: number; y: number; w: number; h: number };
+type Obj = Stroke | Shape | TextBox | ImageObj | Widget;
+
+type Page = { id: string; title: string; size: { w: number; h: number };  // default 1600 x 900 (16:9)
+  background: { type: 'blank'|'grid'|'ruled'|'dots'|'axes'|'stave'|'color'|'image'|'pdf'; value?: string; pdfAsset?: string; pdfPage?: number };
+  objects: Obj[] };
+type Lesson = { id: string; title: string; subject: string; pages: Page[]; createdAt: number; updatedAt: number; schema: 1 };
+Assets (images, PDFs) are stored separately in IndexedDB as Blobs, referenced by assetId. The lesson JSON stays small and fast to autosave.
+5. Render engine
+• Three stacked canvases per page view: (1) background (grid, PDF bitmap), (2) committed objects, (3) live layer for the stroke or shape being drawn right now. Only the live layer redraws while writing. This is what keeps pen latency low.
+• Coordinates: all objects use page units. A Viewport holds scale, tx, ty. Zoom and pan only change the matrix, never object data. Multiply canvas size by devicePixelRatio.
+• Infinite canvas option: pages can be fixed (16:9, 4:3) or unbounded; unbounded pages use the same Viewport with no clamp.
+• Stroke rendering: use perfect-freehand to turn points into a smooth outline polygon, cache each committed stroke as a Path2D. Highlighter uses multiply or fixed alpha drawn as a single path, so overlaps do not darken.
+• Hit testing: a grid spatial index (spatialIndex.ts) stores object bounding boxes. Eraser, select and snap queries only check nearby cells. Required for pages with thousands of strokes.
+• Redraw policy: dirty-rectangle redraw for erase and move; full redraw only on zoom, pan or page change. Use requestAnimationFrame batching.
+Pointer pipeline (Smart Board critical)
+• Use Pointer Events only (no separate touch and mouse code). Set touch-action: none on the canvas.
+• Read getCoalescedEvents() for every move so fast writing keeps all points. Use getPredictedEvents() only for the live layer preview.
+• Read pressure, pointerType (pen, touch, mouse), tiltX/tiltY when present. Many IR boards report pressure as 0 or 0.5; treat that as “no pressure” and use a fixed width.
+• Palm rejection: if a pen pointer is active, ignore touch pointers on the drawing surface. If a touch contact is large (width or height over about 40 px), treat it as an eraser or palm and ignore it for drawing (a setting).
+• Gestures: two-finger pinch zoom and pan, three-finger swipe for page change. Single finger follows the active tool.
+• Pen must never run shape recognition unless the Smart Shape toggle is on (see section 6).
+6. Tool system
+interface Tool {
+  id: string; icon: ReactNode; label: string;
+  cursor?: string;
+  onDown(e: ToolEvent, ctx: Ctx): void;
+  onMove(e: ToolEvent, ctx: Ctx): void;
+  onUp(e: ToolEvent, ctx: Ctx): void;
+  Options?: React.FC;           // the tool's own flyout panel
+}
+Each tool is its own file with its own options panel. The toolbar shows only tool icons; tapping an active tool opens its flyout. This removes the crowded presentation toolbar.
+Command system (undo, redo)
+interface Command { do(s: Store): void; undo(s: Store): void; merge?(next: Command): boolean }
+Commands: AddObjects, RemoveObjects, UpdateObjects (move, resize, recolor), ReorderZ, Group, Ungroup, ClearPage, SetBackground, AddPage, DeletePage, ReorderPages. A tool creates one command on pointer-up. History stack limit 200, saved across autosave not required.
+Tools and required behavior
+Pen (own icon, own flyout)
+• Types: Marker, Pencil, Soft pen, Brush (width follows pressure or speed), Calligraphy (flat nib at 45 degrees), plus a separate Highlighter tool.
+• Flyout: type, thickness slider with live preview, color palette, custom color picker, eyedropper (EyeDropper API, with a fallback to a canvas sampling tap).
+• Smart Shape is a separate toggle, default OFF. When ON: hold still for 600 ms at the end of a stroke and the stroke snaps to the nearest line, circle, rectangle or triangle. Quick release never converts. This fixes the “free writing turns into shapes” bug.
+• Stroke is stored as raw points. Smoothing is only in rendering, so nothing is lost.
+Eraser (one tool, four modes in its flyout)
+• Rub: removes points inside a circle and splits strokes into two. Sizes small, medium, large, plus a slider. Shapes and images are removed whole.
+• Whole stroke: touch a stroke and it disappears.
+• Select area: drag a box or lasso; everything inside is removed.
+• Clear page: one button, always undoable.
+• Touch behavior: a large palm-like contact acts as the rub eraser if “palm erases” is on.
+Shapes
+• Library of at least 30 shapes, grouped by tabs (General, Math, Physics, Chemistry, ICT) and sorted so the active subject comes first: line, arrow, double arrow, dotted line, wave, rectangle, rounded rectangle, ellipse, circle (centre and radius), triangle, right triangle, isosceles triangle, trapezoid, parallelogram, rhombus, pentagon, hexagon, star, arc, sector, angle mark, brace, cylinder, cube outline, flowchart set, circuit set, lab set.
+• Draw by drag. After drawing, the shape stays editable (handles for resize and rotate). Options: border color, fill color, transparent fill, thickness, dash.
+• Shapes are Shape objects, not pixels, so they can be moved, grouped and restyled.
+Select
+• Tap selects one object; drag a box or lasso selects many. Handles for move, resize, rotate. Floating mini menu above the selection: Copy, Cut, Paste, Duplicate, Group, Lock, Delete, Bring to front, Send to back.
+• Alignment guides while moving. Arrow keys nudge.
+Laser: red dot with fading trail, never stored in the document.
+Text: on-screen keyboard friendly text box, Bangla and English fonts (Noto Sans Bengali), resize, color, size.
+Snip (Cut out): drag a region of the current page; result becomes an ImageObj that can be placed on the page or shown in the split view, scaled small. Source can also be a PDF region.
+Pan and zoom: pinch, wheel, 100 percent, fit to screen, navigation minimap in a corner.
+7. Geometry instruments (widgets that sit above the page)
+Instruments are movable overlay widgets, not part of the drawing, and they hold geometry used for snapping.
+• Ruler: length 30 cm equivalent, drag to move, handle to rotate, cm and mm ticks scaled to a calibration value (pxPerCm, set once in Settings by measuring the real screen). Pen and shapes snap to the edge when within about 18 px: the stroke becomes a straight segment along the edge, clamped to the ruler length.
+• Compass: pivot point and pencil arm. Drag the pivot to place it. Drag the pencil end to change the radius (shows the radius in cm). Press and rotate around the pivot to draw an arc or full circle as a Shape of type arc. This is the real answer to “how do I draw with the compass”.
+• Protractor: semicircle with 0 to 180 scale; drag, rotate, flip. Snap line start to the baseline. Show a live angle readout while the pen is drawn from the center.
+• Set squares: 45 and 30-60-90 triangles. Their edges snap pens like the ruler. A second ruler or set square can slide along the first to draw parallels.
+• Angle and length labels: when a line is drawn along an instrument, optionally show its length or angle.
+Snapping lives in instruments/snapping.ts: input is the pointer position and the list of active instrument edges; output is the projected point or null.
+8. Subject module system
+interface SubjectModule {
+  id: 'math'|'physics'|'chemistry'|'ict'|'english'|'bangla'|'biology'|'general';
+  label: { en: string; bn: string };
+  trayTools: ToolRef[];        // buttons shown when this subject is active
+  shapeTabs: ShapeId[];        // shapes listed first
+  templates: PageTemplate[];   // backgrounds
+  widgets: WidgetDef[];        // periodic table, graph, circuit kit...
+}
+Selecting a subject (top-left selector, also available inside presentation mode) swaps the tool tray, shape order and templates. Nothing else changes, so the pen and eraser stay identical everywhere.
+Subject	Tray	Content
+Math	ruler, compass, protractor, set squares, graph, formula, calculator, 3D (v3)	coordinate plane (axis range, scale, grid control), function plotting with mathjs (sin, cos, tan, cot, sec, cosec, log, ln, exp, sqrt), geometry shapes, angle marks
+Physics	ruler, protractor, vector tool, circuit kit, graph, calculator	force vectors with components and resultant, ray diagrams (mirror, lens), circuit symbols (cell, battery, bulb, resistor, rheostat, switch, ammeter, voltmeter, wire with connection ports), motion graphs, wave, pendulum
+Chemistry	periodic table, atom builder, apparatus kit, structure tool, equation editor	elements.json with 118 elements (symbol, name, number, mass, group, period, shell configuration), Bohr diagram generator, apparatus SVGs (beaker, test tube, flask, burette, funnel, condenser, Bunsen or alcohol lamp, thermometer, stand), bond drawing (single, double, triple), subscript and superscript equation input
+ICT	flowchart kit, logic gates, network kit, timer	start/end, process, decision, input/output, connectors that stay attached; AND, OR, NOT, NAND, NOR, XOR; computer, router, switch, server, cloud; number-system tables
+English	ruled paper, letter templates	read aloud (speechSynthesis), spelling aid
+Bangla	ruled paper, Bangla keyboard helper	Noto Sans Bengali, Bangla templates
+Math formula editor: use KaTeX to render and a small input panel with buttons (fraction, root, power, integral, sum). Render result to an ImageObj or a Widget.
+Graph widget: stores { fx: string, xmin, xmax, ymin, ymax }, not pixels; redraws on resize. Plot uses radians; a toggle shows degrees.
+Circuit kit: symbols have named ports; dragging a wire end near a port snaps to it. Simple simulation (v3): switch on or off turns the bulb image on or off.
+9. Presentation mode and layout
+• Top bar: Pen, Highlighter, Eraser, Shapes, Select, Laser, Text, Snip, Undo, Redo.
+• Left rail: Subject selector, page thumbnails, lesson library.
+• Center: large white canvas (Burgundy #7c1627 branding around it, canvas stays white).
+• Right panel: the active subject’s tray plus the active tool’s flyout.
+• Bottom: page navigation (previous, next, add, page number), zoom, split view toggle, fullscreen.
+• Present mode hides panels, keeps a draggable floating mini toolbar (pen, eraser, color, undo, exit). Spotlight, cover and magnifier are in a separate Presentation tools menu, not in the pen area.
+• Touch targets at least 48 px, icons at least 28 px, sizes scale with a Settings slider for large boards.
+10. Pages, split view and snips
+• Page strip with thumbnails, add, duplicate, delete, reorder (drag), rename, group.
+• Split view: two Viewports side by side. Right viewport can show any other page (or a snip) with its own zoom. Option “pin as reference” makes it read-only; option “edit” allows writing in both. Drag an object from one side to the other to copy it.
+• Partial page view: the right pane has a draggable and resizable “window” over a page region, which is the “take a part of the full page and make it small” request.
+11. Clipboard (copy and paste everywhere)
+• Internal clipboard: JSON of selected objects stored in the store (survives page changes, so copy from page 1, paste on page 5). Paste offsets by 24 units each time.
+• System clipboard: listen to paste for images and text and insert as ImageObj or TextBox. For export to other apps, use navigator.clipboard.write with an image blob of the selection (needs HTTPS and a user gesture).
+• Shortcuts: Ctrl+C, X, V, D, Z, Y, A, Delete. Touch: the floating selection menu (no keyboard needed on a Smart Board).
+• Drag and drop files onto the canvas: images, PDFs, text.
+12. PDF and PowerPoint
+• Import PDF with pdfjs-dist. Configure the worker with import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url' and GlobalWorkerOptions.workerSrc = workerUrl. Render pages lazily (current page plus one ahead), cache bitmaps, release off-screen pages. Must stay smooth with 100+ pages.
+• Each PDF page becomes a Page with background.type = 'pdf'. Annotations are normal objects above it.
+• Export annotated PDF: preferred path is pdf-lib (load original, draw strokes as vector paths per page). Fallback: render page plus annotations to JPEG and use jspdf.
+• Export PPTX with pptxgenjs: one slide per page, high-resolution image of page plus annotations. Native shapes are v3.
+• Import PPTX: no reliable browser library. Instruction in the UI: “Save PowerPoint as PDF, then import”. A server converter (LibreOffice) is v3.
+• Export PNG/JPG for a page, and ZIP of all pages using jszip.
+• Run export in a Web Worker for big lessons and show a progress bar.
+13. Storage, autosave, recovery
+• IndexedDB (idb): stores lessons, assets, settings, recovery.
+• Autosave: debounce 2 s after any command, plus on visibilitychange and pagehide. Show a small “Saved” indicator.
+• Crash recovery: on start, if a recovery entry is newer than the saved lesson, offer to restore.
+• Lesson library: list, open, rename, duplicate, delete, recent files.
+• File export and import: .mwb (a ZIP: lesson.json plus assets) using jszip. Version the schema (schema: 1) and write a migration function for each future bump.
+• Ask for persistent storage with navigator.storage.persist() so the browser does not clear data.
+14. Desktop mode (honest design)
+A web page cannot draw over other applications. Three options, in order of effort:
+1.  Screen share backdrop (web, v2): getDisplayMedia shows the chosen screen or window as a live video background, and the canvas draws on top. Freeze frame button turns it into a page background. Works in Chrome and Edge on desktop; the user picks the screen each time.
+2.  Document Picture-in-Picture (web, v2): puts the floating mini toolbar in an always-on-top window on Chrome desktop, so it stays visible over other apps.
+3.  Real overlay (v3, separate project): wrap the app in Electron or Tauri with a transparent, frameless, always-on-top window, a click-through toggle, and global shortcuts. This is the only way to annotate directly over PowerPoint or a browser. AI Studio cannot build native packaging; do this in a separate repo with Claude Code or similar.
+Until option 3 exists, label the feature “Screen annotation (screen share)” so teachers know what to expect.
+15. Gemini features (server side only)
+Your server.ts already has AI check, translate, question-to-diagram and image search. Fixes and additions:
+• Add express-rate-limit (for example 30 requests per 10 minutes per IP) on every /api/ai-* route, plus a maximum request body size and input length check.
+• Replace regex SVG sanitizing with dompurify (with jsdom on the server) and render AI diagrams as <img src="data:image/svg+xml,...">, which blocks scripts.
+• Validate Gemini JSON replies against a schema before using them.
+• Never expose the key to the client. Keep it in AI Studio Secrets or .env; .env stays in .gitignore.
+• start script: use tsx server.ts or compile first; plain node server.ts can fail on type-only imports. Use import type { Request, Response } from 'express'.
+• New: handwriting to text (send a canvas snapshot to Gemini, works for Bangla and English), quiz from page (questions from the page text), lesson summary, translate selection (English and Bangla), diagram from prompt.
+• Cache results and cap output tokens to control cost.
+16. PWA and offline
+Keep vite-plugin-pwa (autoUpdate). Core drawing, storage, PDF and export must work with no network. AI features show “offline” cleanly. Fonts: self-host Noto Sans Bengali instead of relying on Google Fonts, so Bangla works offline.
+17. Performance targets
+• Writing latency under 50 ms on a Smart Board, 60 fps while drawing.
+• 5,000 strokes on one page without slowdown (spatial index plus Path2D cache).
+• PDF of 100+ pages opens in under 3 s (lazy render).
+• App cold start under 3 s on the classroom PC.
+• Test at Windows scaling 100, 125 and 150 percent, 1920x1080 and 4K.
+18. Testing
+• Vitest (unit): command do/undo, eraser stroke splitting, snapping math, shape builders, clipboard offsets, schema migration.
+• Playwright (e2e): draw with synthetic pointer events, erase, select and paste, page add, save and reload, export file exists.
+• Manual Smart Board checklist: finger and pen at once, palm resting, fast writing, 30 minute session, PDF with 100 pages, offline mode, power-cut recovery.
+• Rule for AI Studio: after every step run npm run lint (tsc --noEmit) and fix errors before the next step.
+19. Security
+Sanitize every SVG and HTML from AI or files. Limit upload size (for example 50 MB). Do not log keys or full prompts. Keep dependencies pinned and document each. Do not embed API keys in index.html, metadata.json or any src/ file.
+20. What is missing (checklist)
+Priority	Missing item
+P0	Single document model and command-based undo; pen with Smart Shape OFF; eraser with four modes; select, copy, cut, paste, duplicate; per-tool flyouts; page strip; split view; autosave and recovery
+P0	Palm rejection and pointer pipeline; ruler snapping; compass that draws arcs; protractor with angle readout
+P1	Subject module registry (Math, Physics, Chemistry, ICT, English, Bangla); 30+ shapes; more pen types; image paste and drag-drop; annotated PDF export with pdf-lib; Bangla UI strings; calibration of ruler cm
+P1	Spotlight, cover, magnifier in their own menu; floating mini toolbar in present mode
+P2	Formula editor; graph widget; periodic table and atom diagrams; circuit kit with ports; apparatus kit; ICT flowchart connectors
+P2	Rate limiting, SVG sanitizing and start script fixes on the server; Gemini handwriting to text
+v3	Electron overlay; 3D shapes; PPTX import; animations; cloud backup; screen recording; document camera
+21. How to build this in AI Studio (process)
+Rules to paste at the start of the chat and repeat when it drifts:
+1.  Work on one module per prompt. Do not change unrelated files.
+2.  Before editing, list the files you will change; after editing, list what changed.
+3.  Do not delete or rewrite existing features without asking.
+4.  Keep the folder structure in section 3. Do not put tool logic in App.tsx.
+5.  After each step, run npm run lint, fix all errors, then summarize what to test by hand.
+6.  Never add a dependency without telling me why.
+7.  Keep the two AI Studio-specific lines in vite.config.ts.
+8.  Never put the Gemini key in client code.
+Use the version history (or export to GitHub) after every working step so you can roll back.
+Prompt sequence
+Prompt 1: Audit (no code changes). “Read the whole project. List every file, what it does, how pen, eraser, shapes, undo, pages, save and export work today, and which of these are missing: object model, command history, per-tool panels, clipboard, split view. Do not edit anything. Then propose how to migrate to the architecture in the attached guide step by step.”
+Prompt 2: Core model. “Create core/types.ts, core/store.ts (zustand), core/commands.ts, core/history.ts exactly as in section 4 and 6. Add AddObjects, RemoveObjects, UpdateObjects, ClearPage with undo and redo. Add Vitest tests for each command. Do not change the UI yet.”
+Prompt 3: Render engine. “Create the three-canvas renderer, Viewport (zoom, pan), pointer pipeline with coalesced events, touch-action: none, palm rejection and spatial index per section 5. Render existing objects from the store. Draw a test stroke with perfect-freehand.”
+Prompt 4: Pen and highlighter. “Implement PenTool and HighlighterTool with the types, flyout, sizes, palette, eyedropper in section 6. Smart Shape must be a separate toggle, OFF by default, snapping only after holding still 600 ms. Acceptance: writing a normal sentence never turns into a shape.”
+Prompt 5: Eraser and select. “Implement EraserTool with Rub, Whole stroke, Select area, Clear page. Rub must split strokes. Implement SelectTool with marquee and lasso, handles, floating menu, copy, cut, paste, duplicate, group, z-order, internal clipboard and system paste for images. All via commands so undo works. Add tests for stroke splitting.”
+Prompt 6: Shapes. “Implement ShapeTool with the 30 shapes in section 6, tabs by subject, editable after drawing (resize, rotate, fill, dash). Add dotted line, wave, arc and sector.”
+Prompt 7: Layout, flyouts and present mode. “Build the layout in section 9: top tools, left subject and pages, right context panel, bottom navigation. Each tool opens its own flyout. Add present mode with a floating mini toolbar and a separate Presentation tools menu. Burgundy theme, 48 px touch targets, English and Bangla labels from i18n.”
+Prompt 8: Pages and split view. “Implement the page strip with thumbnails, duplicate, reorder and rename. Implement split view with two Viewports, pin or edit mode, drag object between panes, and a resizable region window. Implement SnipTool that creates an ImageObj.”
+Prompt 9: Instruments. “Implement Ruler, Compass, Protractor and the two set squares as overlay widgets with snapping per section 7, including pxPerCm calibration in Settings. The compass must draw arcs and circles with a radius readout.”
+Prompt 10: Storage, PDF, export. “Implement IndexedDB storage, autosave, crash recovery, .mwb import and export, PDF import with lazy rendering and the Vite worker setup, annotated PDF export using pdf-lib, PPTX export with pptxgenjs, PNG and ZIP export in a Web Worker.”
+Prompt 11: Subject modules. “Create subjects/registry.ts and implement Math first (axes, function plot with mathjs, calculator), then Physics, Chemistry (118 elements, atom diagram, apparatus), ICT (flowchart, gates, network), English, Bangla. One subject per prompt. Selecting a subject swaps the tray and shape order.”
+Prompt 12: Server hardening and AI. “In server.ts add express-rate-limit, body size limits, dompurify SVG sanitizing, JSON schema validation, import type for types, and a safe start script. Add handwriting to text, quiz from page and translate selection endpoints. Do not expose the key.”
+Prompt 13: Desktop mode v2. “Add screen share backdrop with getDisplayMedia, freeze frame to page background, and the Document Picture-in-Picture mini toolbar with feature detection and a clear fallback message.”
+Prompt 14: QA. “Add Playwright tests for drawing, erase, select-paste, pages, save and reload, export. Write TEST_REPORT.md and KNOWN_ISSUES.md. Fix failures. Do not hide failing tests.”
+22. Definition of done
+• Normal handwriting never converts to shapes; Smart Shape is optional.
+• Rub, stroke and area eraser all work; Clear page is undoable.
+• Select, copy, cut, paste, duplicate work with finger only.
+• Every tool has its own flyout; present mode is uncluttered.
+• Subject selection changes the tools shown.
+• Ruler snaps, compass draws arcs, protractor shows angles.
+• Split view shows another page or a snip beside the current page.
+• PDF import, annotation, and export work with a 100 page file.
+• Autosave and crash recovery work; offline works.
+• Tests pass; lint passes; installed PWA works on the classroom PC and Smart Board.
+23. Next step for you
+Upload the src folder (zip) from AI Studio. Then Prompt 1 (audit) can be done against your real code, and the plan above can be trimmed to only what is actually missing.

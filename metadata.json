@@ -1,0 +1,6 @@
+{
+  "name": "Master Whiteboard",
+  "description": "Interactive teaching whiteboard for Physics, Chemistry, Math, English, and ICT with smooth pen drawing, PDF annotation, geometry instruments, subject labs, mind maps, scientific calculator, and PDF/PPTX export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

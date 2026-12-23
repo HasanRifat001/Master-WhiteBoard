@@ -1,0 +1,170 @@
+export interface ChemicalElement {
+  z: number;
+  sym: string;
+  name: string;
+  mass: string;
+  cat:
+    | 'alkali'
+    | 'alkaline'
+    | 'transition'
+    | 'post'
+    | 'metalloid'
+    | 'nonmetal'
+    | 'halogen'
+    | 'noble'
+    | 'lanth'
+    | 'actin';
+  row: number; // 1..9 (8 = lanthanides, 9 = actinides)
+  col: number; // 1..18
+  shells: number[];
+}
+
+export const CATEGORY_META: Record<
+  ChemicalElement['cat'],
+  { label: string; bg: string; text: string; border: string }
+> = {
+  nonmetal: { label: 'Nonmetal', bg: '#ecfdf5', text: '#065f46', border: '#6ee7b7' },
+  noble: { label: 'Noble Gas', bg: '#eff6ff', text: '#1e40af', border: '#93c5fd' },
+  alkali: { label: 'Alkali Metal', bg: '#fef2f2', text: '#991b1b', border: '#fca5a5' },
+  alkaline: { label: 'Alkaline Earth', bg: '#fff7ed', text: '#9a3412', border: '#fdba74' },
+  metalloid: { label: 'Metalloid', bg: '#f0fdfa', text: '#115e59', border: '#5eead4' },
+  halogen: { label: 'Halogen', bg: '#fefce8', text: '#854d0e', border: '#fde047' },
+  post: { label: 'Post-transition', bg: '#f1f5f9', text: '#334155', border: '#cbd5e1' },
+  transition: { label: 'Transition Metal', bg: '#f5f3ff', text: '#5b21b6', border: '#c4b5fd' },
+  lanth: { label: 'Lanthanide', bg: '#fdf2f8', text: '#9d174d', border: '#f9a8d4' },
+  actin: { label: 'Actinide', bg: '#fcf3f5', text: '#7c1627', border: '#f1cdd4' },
+};
+
+const RAW: Array<[number, string, string, string, ChemicalElement['cat'], number, number, number[]]> = [
+  [1,'H','Hydrogen','1.008','nonmetal',1,1,[1]],
+  [2,'He','Helium','4.003','noble',1,18,[2]],
+  [3,'Li','Lithium','6.941','alkali',2,1,[2,1]],
+  [4,'Be','Beryllium','9.012','alkaline',2,2,[2,2]],
+  [5,'B','Boron','10.81','metalloid',2,13,[2,3]],
+  [6,'C','Carbon','12.01','nonmetal',2,14,[2,4]],
+  [7,'N','Nitrogen','14.01','nonmetal',2,15,[2,5]],
+  [8,'O','Oxygen','16.00','nonmetal',2,16,[2,6]],
+  [9,'F','Fluorine','19.00','halogen',2,17,[2,7]],
+  [10,'Ne','Neon','20.18','noble',2,18,[2,8]],
+  [11,'Na','Sodium','22.99','alkali',3,1,[2,8,1]],
+  [12,'Mg','Magnesium','24.31','alkaline',3,2,[2,8,2]],
+  [13,'Al','Aluminum','26.98','post',3,13,[2,8,3]],
+  [14,'Si','Silicon','28.09','metalloid',3,14,[2,8,4]],
+  [15,'P','Phosphorus','30.97','nonmetal',3,15,[2,8,5]],
+  [16,'S','Sulfur','32.07','nonmetal',3,16,[2,8,6]],
+  [17,'Cl','Chlorine','35.45','halogen',3,17,[2,8,7]],
+  [18,'Ar','Argon','39.95','noble',3,18,[2,8,8]],
+  [19,'K','Potassium','39.10','alkali',4,1,[2,8,8,1]],
+  [20,'Ca','Calcium','40.08','alkaline',4,2,[2,8,8,2]],
+  [21,'Sc','Scandium','44.96','transition',4,3,[2,8,9,2]],
+  [22,'Ti','Titanium','47.87','transition',4,4,[2,8,10,2]],
+  [23,'V','Vanadium','50.94','transition',4,5,[2,8,11,2]],
+  [24,'Cr','Chromium','52.00','transition',4,6,[2,8,13,1]],
+  [25,'Mn','Manganese','54.94','transition',4,7,[2,8,13,2]],
+  [26,'Fe','Iron','55.85','transition',4,8,[2,8,14,2]],
+  [27,'Co','Cobalt','58.93','transition',4,9,[2,8,15,2]],
+  [28,'Ni','Nickel','58.69','transition',4,10,[2,8,16,2]],
+  [29,'Cu','Copper','63.55','transition',4,11,[2,8,18,1]],
+  [30,'Zn','Zinc','65.38','transition',4,12,[2,8,18,2]],
+  [31,'Ga','Gallium','69.72','post',4,13,[2,8,18,3]],
+  [32,'Ge','Germanium','72.63','metalloid',4,14,[2,8,18,4]],
+  [33,'As','Arsenic','74.92','metalloid',4,15,[2,8,18,5]],
+  [34,'Se','Selenium','78.97','nonmetal',4,16,[2,8,18,6]],
+  [35,'Br','Bromine','79.90','halogen',4,17,[2,8,18,7]],
+  [36,'Kr','Krypton','83.80','noble',4,18,[2,8,18,8]],
+  [37,'Rb','Rubidium','85.47','alkali',5,1,[2,8,18,8,1]],
+  [38,'Sr','Strontium','87.62','alkaline',5,2,[2,8,18,8,2]],
+  [39,'Y','Yttrium','88.91','transition',5,3,[2,8,18,9,2]],
+  [40,'Zr','Zirconium','91.22','transition',5,4,[2,8,18,10,2]],
+  [41,'Nb','Niobium','92.91','transition',5,5,[2,8,18,12,1]],
+  [42,'Mo','Molybdenum','95.95','transition',5,6,[2,8,18,13,1]],
+  [43,'Tc','Technetium','(98)','transition',5,7,[2,8,18,13,2]],
+  [44,'Ru','Ruthenium','101.1','transition',5,8,[2,8,18,15,1]],
+  [45,'Rh','Rhodium','102.9','transition',5,9,[2,8,18,16,1]],
+  [46,'Pd','Palladium','106.4','transition',5,10,[2,8,18,18]],
+  [47,'Ag','Silver','107.9','transition',5,11,[2,8,18,18,1]],
+  [48,'Cd','Cadmium','112.4','transition',5,12,[2,8,18,18,2]],
+  [49,'In','Indium','114.8','post',5,13,[2,8,18,18,3]],
+  [50,'Sn','Tin','118.7','post',5,14,[2,8,18,18,4]],
+  [51,'Sb','Antimony','121.8','metalloid',5,15,[2,8,18,18,5]],
+  [52,'Te','Tellurium','127.6','metalloid',5,16,[2,8,18,18,6]],
+  [53,'I','Iodine','126.9','halogen',5,17,[2,8,18,18,7]],
+  [54,'Xe','Xenon','131.3','noble',5,18,[2,8,18,18,8]],
+  [55,'Cs','Cesium','132.9','alkali',6,1,[2,8,18,18,8,1]],
+  [56,'Ba','Barium','137.3','alkaline',6,2,[2,8,18,18,8,2]],
+  [57,'La','Lanthanum','138.9','lanth',8,3,[2,8,18,18,9,2]],
+  [58,'Ce','Cerium','140.1','lanth',8,4,[2,8,18,19,9,2]],
+  [59,'Pr','Praseodymium','140.9','lanth',8,5,[2,8,18,21,8,2]],
+  [60,'Nd','Neodymium','144.2','lanth',8,6,[2,8,18,22,8,2]],
+  [61,'Pm','Promethium','(145)','lanth',8,7,[2,8,18,23,8,2]],
+  [62,'Sm','Samarium','150.4','lanth',8,8,[2,8,18,24,8,2]],
+  [63,'Eu','Europium','152.0','lanth',8,9,[2,8,18,25,8,2]],
+  [64,'Gd','Gadolinium','157.3','lanth',8,10,[2,8,18,25,9,2]],
+  [65,'Tb','Terbium','158.9','lanth',8,11,[2,8,18,27,8,2]],
+  [66,'Dy','Dysprosium','162.5','lanth',8,12,[2,8,18,28,8,2]],
+  [67,'Ho','Holmium','164.9','lanth',8,13,[2,8,18,29,8,2]],
+  [68,'Er','Erbium','167.3','lanth',8,14,[2,8,18,30,8,2]],
+  [69,'Tm','Thulium','168.9','lanth',8,15,[2,8,18,31,8,2]],
+  [70,'Yb','Ytterbium','173.0','lanth',8,16,[2,8,18,32,8,2]],
+  [71,'Lu','Lutetium','175.0','lanth',8,17,[2,8,18,32,9,2]],
+  [72,'Hf','Hafnium','178.5','transition',6,4,[2,8,18,32,10,2]],
+  [73,'Ta','Tantalum','180.9','transition',6,5,[2,8,18,32,11,2]],
+  [74,'W','Tungsten','183.8','transition',6,6,[2,8,18,32,12,2]],
+  [75,'Re','Rhenium','186.2','transition',6,7,[2,8,18,32,13,2]],
+  [76,'Os','Osmium','190.2','transition',6,8,[2,8,18,32,14,2]],
+  [77,'Ir','Iridium','192.2','transition',6,9,[2,8,18,32,15,2]],
+  [78,'Pt','Platinum','195.1','transition',6,10,[2,8,18,32,17,1]],
+  [79,'Au','Gold','197.0','transition',6,11,[2,8,18,32,18,1]],
+  [80,'Hg','Mercury','200.6','transition',6,12,[2,8,18,32,18,2]],
+  [81,'Tl','Thallium','204.4','post',6,13,[2,8,18,32,18,3]],
+  [82,'Pb','Lead','207.2','post',6,14,[2,8,18,32,18,4]],
+  [83,'Bi','Bismuth','209.0','post',6,15,[2,8,18,32,18,5]],
+  [84,'Po','Polonium','(209)','metalloid',6,16,[2,8,18,32,18,6]],
+  [85,'At','Astatine','(210)','halogen',6,17,[2,8,18,32,18,7]],
+  [86,'Rn','Radon','(222)','noble',6,18,[2,8,18,32,18,8]],
+  [87,'Fr','Francium','(223)','alkali',7,1,[2,8,18,32,18,8,1]],
+  [88,'Ra','Radium','(226)','alkaline',7,2,[2,8,18,32,18,8,2]],
+  [89,'Ac','Actinium','(227)','actin',9,3,[2,8,18,32,18,9,2]],
+  [90,'Th','Thorium','232.0','actin',9,4,[2,8,18,32,18,10,2]],
+  [91,'Pa','Protactinium','231.0','actin',9,5,[2,8,18,32,20,9,2]],
+  [92,'U','Uranium','238.0','actin',9,6,[2,8,18,32,21,9,2]],
+  [93,'Np','Neptunium','(237)','actin',9,7,[2,8,18,32,22,9,2]],
+  [94,'Pu','Plutonium','(244)','actin',9,8,[2,8,18,32,24,8,2]],
+  [95,'Am','Americium','(243)','actin',9,9,[2,8,18,32,25,8,2]],
+  [96,'Cm','Curium','(247)','actin',9,10,[2,8,18,32,25,9,2]],
+  [97,'Bk','Berkelium','(247)','actin',9,11,[2,8,18,32,27,8,2]],
+  [98,'Cf','Californium','(251)','actin',9,12,[2,8,18,32,28,8,2]],
+  [99,'Es','Einsteinium','(252)','actin',9,13,[2,8,18,32,29,8,2]],
+  [100,'Fm','Fermium','(257)','actin',9,14,[2,8,18,32,30,8,2]],
+  [101,'Md','Mendelevium','(258)','actin',9,15,[2,8,18,32,31,8,2]],
+  [102,'No','Nobelium','(259)','actin',9,16,[2,8,18,32,32,8,2]],
+  [103,'Lr','Lawrencium','(266)','actin',9,17,[2,8,18,32,32,8,3]],
+  [104,'Rf','Rutherfordium','(267)','transition',7,4,[2,8,18,32,32,10,2]],
+  [105,'Db','Dubnium','(268)','transition',7,5,[2,8,18,32,32,11,2]],
+  [106,'Sg','Seaborgium','(269)','transition',7,6,[2,8,18,32,32,12,2]],
+  [107,'Bh','Bohrium','(270)','transition',7,7,[2,8,18,32,32,13,2]],
+  [108,'Hs','Hassium','(277)','transition',7,8,[2,8,18,32,32,14,2]],
+  [109,'Mt','Meitnerium','(278)','transition',7,9,[2,8,18,32,32,15,2]],
+  [110,'Ds','Darmstadtium','(281)','transition',7,10,[2,8,18,32,32,17,1]],
+  [111,'Rg','Roentgenium','(282)','transition',7,11,[2,8,18,32,32,18,1]],
+  [112,'Cn','Copernicium','(285)','transition',7,12,[2,8,18,32,32,18,2]],
+  [113,'Nh','Nihonium','(286)','post',7,13,[2,8,18,32,32,18,3]],
+  [114,'Fl','Flerovium','(289)','post',7,14,[2,8,18,32,32,18,4]],
+  [115,'Mc','Moscovium','(290)','post',7,15,[2,8,18,32,32,18,5]],
+  [116,'Lv','Livermorium','(293)','post',7,16,[2,8,18,32,32,18,6]],
+  [117,'Ts','Tennessine','(294)','halogen',7,17,[2,8,18,32,32,18,7]],
+  [118,'Og','Oganesson','(294)','noble',7,18,[2,8,18,32,32,18,8]],
+];
+
+export const ELEMENTS: ChemicalElement[] = RAW.map(
+  ([z, sym, name, mass, cat, row, col, shells]) => ({
+    z,
+    sym,
+    name,
+    mass,
+    cat,
+    row,
+    col,
+    shells,
+  })
+);
