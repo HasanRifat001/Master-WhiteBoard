@@ -354,39 +354,12 @@ export function drawStroke(
         case 'star': {
           const cx = (a[0] + b[0]) / 2;
           const cy = (a[1] + b[1]) / 2;
-          const rx = Math.max(4, Math.abs(dx) / 2);
-          const ry = Math.max(4, Math.abs(dy) / 2);
-          const innerRatio = 0.45;
-          const verts: Array<[number, number]> = [];
-          for (let i = 0; i < 10; i++) {
-            const ang = -Math.PI / 2 + (i * Math.PI) / 5;
-            const mult = i % 2 === 0 ? 1 : innerRatio;
-            verts.push([cx + rx * mult * Math.cos(ang), cy + ry * mult * Math.sin(ang)]);
-          }
-          const hasCustomFill = Boolean(s.fill && s.fill !== 'transparent');
-          if (hasCustomFill) {
-            ctx.fillStyle = s.fill!;
-          } else {
-            const grad = ctx.createLinearGradient(cx, cy - ry, cx, cy + ry);
-            grad.addColorStop(0, '#fde047');
-            grad.addColorStop(0.55, '#facc15');
-            grad.addColorStop(1, '#f59e0b');
-            ctx.fillStyle = grad;
-            ctx.strokeStyle = '#b45309';
-          }
-          ctx.lineJoin = 'round';
-          ctx.lineCap = 'round';
-          ctx.moveTo(verts[0][0], verts[0][1]);
-          for (let i = 1; i < verts.length; i++) ctx.lineTo(verts[i][0], verts[i][1]);
-          ctx.closePath();
-          ctx.fill();
-          ctx.beginPath();
-          for (let i = 0; i < verts.length; i++) {
-            const p0 = verts[i];
-            const p1 = verts[(i + 1) % verts.length];
-            roughLine(ctx, p0[0], p0[1], p1[0], p1[1], rand);
-          }
-          ctx.stroke();
+          const size = Math.max(18, Math.min(Math.max(Math.abs(dx), Math.abs(dy)), 640));
+          ctx.font = `${size}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#000000';
+          ctx.fillText('⭐', cx, cy + size * 0.04);
           ctx.restore();
           return;
         }
@@ -506,32 +479,14 @@ export function drawStroke(
       case 'star': {
         const cx = (a[0] + b[0]) / 2;
         const cy = (a[1] + b[1]) / 2;
-        const rx = Math.max(4, Math.abs(dx) / 2);
-        const ry = Math.max(4, Math.abs(dy) / 2);
-        const innerRatio = 0.45;
-        for (let i = 0; i < 10; i++) {
-          const ang = -Math.PI / 2 + (i * Math.PI) / 5;
-          const mult = i % 2 === 0 ? 1 : innerRatio;
-          const vx = cx + rx * mult * Math.cos(ang);
-          const vy = cy + ry * mult * Math.sin(ang);
-          if (i === 0) ctx.moveTo(vx, vy);
-          else ctx.lineTo(vx, vy);
-        }
-        ctx.closePath();
-        if (!s.fill || s.fill === 'transparent') {
-          const grad = ctx.createLinearGradient(cx, cy - ry, cx, cy + ry);
-          grad.addColorStop(0, '#fde047');
-          grad.addColorStop(0.55, '#facc15');
-          grad.addColorStop(1, '#f59e0b');
-          ctx.fillStyle = grad;
-          ctx.strokeStyle = '#b45309';
-          ctx.lineWidth = Math.max(1.8, Math.min(3.2, s.width));
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-          return;
-        }
-        break;
+        const size = Math.max(18, Math.min(Math.max(Math.abs(dx), Math.abs(dy)), 640));
+        ctx.font = `${size}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#000000';
+        ctx.fillText('⭐', cx, cy + size * 0.04);
+        ctx.restore();
+        return;
       }
       default:
         break;
