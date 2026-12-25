@@ -28,6 +28,20 @@ service cloud.firestore {
     function isEpochMs(v) {
       return v is int && v >= 0 && v <= 9999999999999;
     }
+    function isBoundedStringArray(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 300));
+    }
+    function isValidIdArray(arr) {
+      return arr is list
+        && arr.size() <= 200
+        && (arr.size() == 0 || (arr[0] is string && isValidId(arr[0])))
+        && (arr.size() <= 1 || (arr[arr.size() - 1] is string && isValidId(arr[arr.size() - 1])));
+    }
+    function isValidSubject(v) {
+      return v in ['Physics', 'Chemistry', 'Math', 'English', 'ICT'];
+    }
     function isOwnsBatch(batchId) {
       return exists(/databases/$(database)/documents/tutor_batches/$(batchId))
         && get(/databases/$(database)/documents/tutor_batches/$(batchId)).data.ownerId == request.auth.uid;
@@ -36,13 +50,140 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/tutor_students/$(studentId))
         && get(/databases/$(database)/documents/tutor_students/$(studentId)).data.ownerId == request.auth.uid;
     }
-    function isValidIdArray(arr) {
-      return arr is list
-        && arr.size() <= 200
-        && (arr.size() == 0 || (arr[0] is string && isValidId(arr[0])));
+    function boardDoc(boardId) {
+      return get(/databases/$(database)/documents/boards/$(boardId));
+    }
+    function isBoardOwner(boardId) {
+      return exists(/databases/$(database)/documents/boards/$(boardId))
+        && boardDoc(boardId).data.ownerId == request.auth.uid;
+    }
+    function canReadBoard(boardId) {
+      return exists(/databases/$(database)/documents/boards/$(boardId)) && (
+        boardDoc(boardId).data.ownerId == request.auth.uid
+        || boardDoc(boardId).data.shareMode in ['link-view', 'link-edit']
+        || (request.auth.token.email is string
+            && request.auth.token.email.lower() in boardDoc(boardId).data.collaboratorEmails)
+      );
+    }
+    function canEditBoard(boardId) {
+      return exists(/databases/$(database)/documents/boards/$(boardId)) && (
+        boardDoc(boardId).data.ownerId == request.auth.uid
+        || boardDoc(boardId).data.shareMode == 'link-edit'
+        || (request.auth.token.email is string
+            && request.auth.token.email.lower() in boardDoc(boardId).data.collaboratorEmails)
+      );
     }
 
     // ---- Validation Blueprints (synced with firebase-blueprint.json) ----
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string && isValidId(data.uid) && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() <= 140
+        && data.photoURL is string && data.photoURL.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBoard(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'subject', 'shareMode', 'collaboratorEmails',
+          'pageCount', 'deletedAt', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'subject', 'shareMode', 'collaboratorEmails',
+          'pageCount', 'deletedAt', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isValidSubject(data.subject)
+        && data.shareMode in ['private', 'link-view', 'link-edit']
+        && isBoundedStringArray(data.collaboratorEmails, 20)
+        && isNonNegNumber(data.pageCount) && data.pageCount <= 500
+        && isEpochMs(data.deletedAt)
+        && isEpochMs(data.updatedAtMs)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBoardPage(data, boardId) {
+      return data.keys().hasAll([
+          'boardId', 'ownerId', 'order', 'type', 'subj', 'title', 'tpl', 'bgColor',
+          'bgKind', 'bgImageStoragePath', 'darkInkBg', 'text', 'strokes', 'assetPaths',
+          'audioStoragePath', 'bookmarked', 'tags', 'updatedAtMs', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'boardId', 'ownerId', 'order', 'type', 'subj', 'title', 'tpl', 'bgColor',
+          'bgKind', 'bgImageStoragePath', 'darkInkBg', 'text', 'strokes', 'assetPaths',
+          'audioStoragePath', 'bookmarked', 'tags', 'updatedAtMs', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.boardId is string && data.boardId == boardId
+        && data.ownerId is string && isValidId(data.ownerId)
+        && isNonNegNumber(data.order) && data.order <= 1000
+        && data.type in ['note', 'pdf', 'pptx', 'img', 'yt', 'mindmap']
+        && isValidSubject(data.subj)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.tpl is string && data.tpl.size() <= 20
+        && data.bgColor is string && data.bgColor.size() <= 180
+        && data.bgKind in ['solid', 'gradient', 'image']
+        && data.bgImageStoragePath is string && data.bgImageStoragePath.size() <= 300
+        && data.darkInkBg is bool
+        && data.text is string && data.text.size() <= 200000
+        && data.strokes is list && data.strokes.size() <= 400
+        && isBoundedStringArray(data.assetPaths, 40)
+        && data.audioStoragePath is string && data.audioStoragePath.size() <= 300
+        && data.bookmarked is bool
+        && isBoundedStringArray(data.tags, 15)
+        && isEpochMs(data.updatedAtMs)
+        && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBoardVersion(data, boardId) {
+      return data.keys().hasAll([
+          'boardId', 'ownerId', 'label', 'pageId', 'pageTitle', 'subject', 'strokeCount',
+          'pageCount', 'textPreview', 'storageSnapshotPath', 'inlineStrokes', 'inlineText',
+          'bgColor', 'darkInkBg', 'tpl', 'createdBy', 'createdAtMs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'boardId', 'ownerId', 'label', 'pageId', 'pageTitle', 'subject', 'strokeCount',
+          'pageCount', 'textPreview', 'storageSnapshotPath', 'inlineStrokes', 'inlineText',
+          'bgColor', 'darkInkBg', 'tpl', 'createdBy', 'createdAtMs', 'createdAt'
+        ])
+        && data.boardId is string && data.boardId == boardId
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.pageId is string && isValidId(data.pageId)
+        && data.pageTitle is string && data.pageTitle.size() <= 120
+        && isValidSubject(data.subject)
+        && isNonNegNumber(data.strokeCount) && data.strokeCount <= 10000
+        && isNonNegNumber(data.pageCount) && data.pageCount <= 500
+        && data.textPreview is string && data.textPreview.size() <= 280
+        && data.storageSnapshotPath is string && data.storageSnapshotPath.size() <= 300
+        && data.inlineStrokes is list && data.inlineStrokes.size() <= 400
+        && data.inlineText is string && data.inlineText.size() <= 50000
+        && data.bgColor is string && data.bgColor.size() <= 120
+        && data.darkInkBg is bool
+        && data.tpl is string && data.tpl.size() <= 20
+        && data.createdBy is string && isValidId(data.createdBy) && data.createdBy == request.auth.uid
+        && isEpochMs(data.createdAtMs)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBoardShare(data, boardId) {
+      return data.keys().hasAll(['boardId', 'ownerId', 'email', 'role', 'revoked', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['boardId', 'ownerId', 'email', 'role', 'revoked', 'createdAt', 'updatedAt'])
+        && data.boardId is string && data.boardId == boardId
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 140
+        && data.role in ['viewer', 'editor']
+        && data.revoked is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidBatch(data) {
       return data.keys().hasAll(['ownerId', 'name', 'subject', 'schedule', 'defaultFee', 'active', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'name', 'subject', 'schedule', 'defaultFee', 'active', 'createdAt', 'updatedAt'])
@@ -123,6 +264,123 @@ service cloud.firestore {
         && isEpochMs(data.lastRemindedAt)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    // ---- Private User Profiles (Owner-only PII Isolation) ----
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && userId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+    }
+
+    // ---- Digital Teaching Boards ----
+    match /boards/{boardId} {
+      allow get: if isVerifiedUser() && isValidId(boardId) && (
+        existing().ownerId == request.auth.uid
+        || existing().shareMode in ['link-view', 'link-edit']
+        || (request.auth.token.email is string
+            && request.auth.token.email.lower() in existing().collaboratorEmails)
+      );
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(boardId)
+        && isValidBoard(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(boardId)
+        && isValidBoard(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'pageCount', 'updatedAtMs', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['shareMode', 'collaboratorEmails', 'updatedAtMs', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt', 'updatedAtMs', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(boardId) && existing().ownerId == request.auth.uid;
+
+      // ---- Board Pages Subcollection (Master Gate checks parent board) ----
+      match /pages/{pageId} {
+        allow get: if isVerifiedUser() && isValidId(boardId) && isValidId(pageId) && canReadBoard(boardId);
+        allow list: if isVerifiedUser() && isValidId(boardId) && canReadBoard(boardId);
+        allow create: if isVerifiedUser()
+          && isValidId(boardId)
+          && isValidId(pageId)
+          && isValidBoardPage(incoming(), boardId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && canEditBoard(boardId)
+          && incoming().ownerId == boardDoc(boardId).data.ownerId;
+        allow update: if isVerifiedUser()
+          && isValidId(boardId)
+          && isValidId(pageId)
+          && isValidBoardPage(incoming(), boardId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().boardId == existing().boardId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && canEditBoard(boardId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'order', 'tpl', 'bgColor', 'bgKind', 'bgImageStoragePath',
+            'darkInkBg', 'text', 'strokes', 'assetPaths', 'audioStoragePath',
+            'bookmarked', 'tags', 'updatedAtMs', 'updatedBy', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(boardId) && isValidId(pageId) && isBoardOwner(boardId);
+      }
+
+      // ---- Board Version Snapshots Subcollection ----
+      match /versions/{versionId} {
+        allow get: if isVerifiedUser() && isValidId(boardId) && isValidId(versionId) && canReadBoard(boardId);
+        allow list: if isVerifiedUser() && isValidId(boardId) && canReadBoard(boardId);
+        allow create: if isVerifiedUser()
+          && isValidId(boardId)
+          && isValidId(versionId)
+          && isValidBoardVersion(incoming(), boardId)
+          && incoming().createdAt == request.time
+          && canEditBoard(boardId)
+          && incoming().ownerId == boardDoc(boardId).data.ownerId;
+        allow delete: if isVerifiedUser() && isValidId(boardId) && isValidId(versionId) && isBoardOwner(boardId);
+      }
+
+      // ---- Board Sharing Invites Subcollection (Owner manages access) ----
+      match /shares/{shareId} {
+        allow get: if isVerifiedUser() && isValidId(boardId) && isValidId(shareId) && isBoardOwner(boardId);
+        allow list: if isVerifiedUser() && isValidId(boardId) && isBoardOwner(boardId);
+        allow create: if isVerifiedUser()
+          && isValidId(boardId)
+          && isValidId(shareId)
+          && isValidBoardShare(incoming(), boardId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isBoardOwner(boardId);
+        allow update: if isVerifiedUser()
+          && isValidId(boardId)
+          && isValidId(shareId)
+          && isValidBoardShare(incoming(), boardId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().boardId == existing().boardId
+          && incoming().email == existing().email
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isBoardOwner(boardId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'revoked', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(boardId) && isValidId(shareId) && isBoardOwner(boardId);
+      }
     }
 
     // ---- Coaching Batches ----

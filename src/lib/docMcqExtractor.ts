@@ -6,8 +6,9 @@ export type OptKey = 'A' | 'B' | 'C' | 'D';
 export interface ParsedMcq {
   question: string;
   options: Record<OptKey, string>;
-  correct: OptKey;
+  correct: OptKey | '';
   hasExplicitAnswer?: boolean;
+  imageDataUrl?: string;
 }
 
 export interface ExtractedDocResult {
@@ -239,7 +240,7 @@ export function parseMcqTextLocal(raw: string): ParsedMcq[] {
             C: (opts.C || '—').trim(),
             D: (opts.D || '—').trim(),
           },
-          correct: ans || 'A',
+          correct: ans || '',
           hasExplicitAnswer: Boolean(ans),
         });
       }
@@ -387,8 +388,9 @@ export async function parseMcqTextWithAi(
           correct:
             q.correct === 'A' || q.correct === 'B' || q.correct === 'C' || q.correct === 'D'
               ? q.correct
-              : 'A',
-          hasExplicitAnswer: true,
+              : '',
+          hasExplicitAnswer:
+            q.correct === 'A' || q.correct === 'B' || q.correct === 'C' || q.correct === 'D',
         });
       }
     }
@@ -486,8 +488,9 @@ export async function extractMcqsFromImages(
           correct:
             q.correct === 'A' || q.correct === 'B' || q.correct === 'C' || q.correct === 'D'
               ? q.correct
-              : 'A',
-          hasExplicitAnswer: true,
+              : '',
+          hasExplicitAnswer:
+            q.correct === 'A' || q.correct === 'B' || q.correct === 'C' || q.correct === 'D',
         });
       }
     }

@@ -46,9 +46,13 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mjs}'],
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -66,6 +70,24 @@ export default defineConfig(() => {
                 cacheName: 'gstatic-fonts-cache',
                 expiration: {maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365},
                 cacheableResponse: {statuses: [0, 200]},
+              },
+            },
+            {
+              urlPattern: /^https:\/\/(upload\.wikimedia\.org|api\.openverse\.org|images\.openverse\.org|.*\.googleusercontent\.com)\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'offline-edu-images-cache',
+                expiration: {maxEntries: 120, maxAgeSeconds: 60 * 60 * 24 * 30},
+                cacheableResponse: {statuses: [0, 200]},
+              },
+            },
+            {
+              urlPattern: ({request, sameOrigin}) =>
+                sameOrigin && (request.destination === 'script' || request.destination === 'style' || request.destination === 'image' || request.destination === 'font'),
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'app-static-assets',
+                expiration: {maxEntries: 100, maxAgeSeconds: 60 * 60 * 24 * 30},
               },
             },
           ],

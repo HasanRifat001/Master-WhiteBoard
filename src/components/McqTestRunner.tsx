@@ -177,6 +177,7 @@ export const McqTestRunner: React.FC<McqTestRunnerProps> = ({
   const [numFilterInput, setNumFilterInput] = useState('');
   const [showPaperExport, setShowPaperExport] = useState(false);
   const [showTeacherKey, setShowTeacherKey] = useState(false);
+  const [revealedIndices, setRevealedIndices] = useState<Record<number, boolean>>({});
   const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong' | 'skipped' | 'correct'>('all');
 
   // Countdown timer state
@@ -895,7 +896,38 @@ export const McqTestRunner: React.FC<McqTestRunnerProps> = ({
         </div>
 
         {/* Utility actions */}
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              const allShown =
+                visibleEntries.length > 0 &&
+                visibleEntries.every((e) => revealedIndices[e.origIdx]);
+              setRevealedIndices((prev) => {
+                const next = { ...prev };
+                visibleEntries.forEach((e) => {
+                  if (allShown) delete next[e.origIdx];
+                  else next[e.origIdx] = true;
+                });
+                return next;
+              });
+            }}
+            className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold ${
+              visibleEntries.length > 0 && visibleEntries.every((e) => revealedIndices[e.origIdx])
+                ? 'border-emerald-600 bg-emerald-600 text-white'
+                : 'border-[#7c1627] bg-[#fcf3f5] text-[#7c1627] hover:bg-[#f7e1e6] dark:bg-[#3a1a20] dark:text-[#f1a7b3]'
+            }`}
+            title={`Reveal or hide answers for the ${visibleEntries.length} visible MCQ(s)`}
+          >
+            {visibleEntries.length > 0 && visibleEntries.every((e) => revealedIndices[e.origIdx]) ? (
+              <EyeOff className="h-3 w-3" />
+            ) : (
+              <Eye className="h-3 w-3" />
+            )}
+            {visibleEntries.length > 0 && visibleEntries.every((e) => revealedIndices[e.origIdx])
+              ? `Hide (${visibleEntries.length})`
+              : `Reveal (${visibleEntries.length})`}
+          </button>
           <button
             type="button"
             onClick={() => setShowTeacherKey((v) => !v)}
@@ -904,9 +936,8 @@ export const McqTestRunner: React.FC<McqTestRunnerProps> = ({
                 ? 'border-emerald-600 bg-emerald-600 text-white'
                 : 'border-slate-300 bg-white text-slate-700 hover:border-[#7c1627] dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200'
             }`}
-            title="Toggle Answer Key for teaching"
+            title="Show/Edit Answer Key for all questions"
           >
-            {showTeacherKey ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
             Key
           </button>
           <button
@@ -1032,11 +1063,12 @@ export const McqTestRunner: React.FC<McqTestRunnerProps> = ({
             const picked = answers[origIdx];
             const isSingle = perPage === 1 && visibleEntries.length === 1;
             const isCompact = perPage === 5 || perPage === 'all';
+            const isRevealed = Boolean(showTeacherKey || revealedIndices[origIdx]);
 
             return (
               <div
                 key={origIdx}
-                className={`rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800/60 ${
+                className={`rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900 ${
                   isSingle ? 'p-5' : isCompact ? 'p-3' : 'p-4'
                 }`}
               >
@@ -1051,26 +1083,56 @@ export const McqTestRunner: React.FC<McqTestRunnerProps> = ({
                     </span>
                     {q.question}
                   </p>
-                  {showTeacherKey && (
-                    <div className="flex shrink-0 items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-900">
-                      {OPT_KEYS.map((k) => (
-                        <button
-                          key={k}
-                          type="button"
-                          onClick={() => updateQuestionCorrectKey(origIdx, k)}
-                          className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-extrabold ${
-                            q.correct === k
-                              ? 'bg-emerald-600 text-white'
-                              : 'text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700'
-                          }`}
-                          title={`Set correct answer to ${k}`}
-                        >
-                          {k}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1">
+                    {!showTeacherKey && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevealedIndices((prev) => ({
+                            ...prev,
+                            [origIdx]: !prev[origIdx],
+                          }))
+                        }
+                        className={`rounded-md px-2 py-0.5 text-[9.5px] font-bold transition ${
+                          revealedIndices[origIdx]
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-slate-300 bg-white text-slate-600 hover:border-[#7c1627] dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {revealedIndices[origIdx] ? 'Hide' : 'Reveal'}
+                      </button>
+                    )}
+                    {(showTeacherKey || revealedIndices[origIdx]) && (
+                      <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+                        {OPT_KEYS.map((k) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => updateQuestionCorrectKey(origIdx, k)}
+                            className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-extrabold ${
+                              q.correct === k
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700'
+                            }`}
+                            title={`Set correct answer to ${k}`}
+                          >
+                            {k}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
+
+                {q.imageDataUrl && (
+                  <div className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5">
+                    <img
+                      src={q.imageDataUrl}
+                      alt={`Question ${origIdx + 1} diagram`}
+                      className="mx-auto block max-h-72 w-full rounded-lg object-contain"
+                    />
+                  </div>
+                )}
 
                 <div
                   className={`grid gap-2 ${
@@ -1079,7 +1141,8 @@ export const McqTestRunner: React.FC<McqTestRunnerProps> = ({
                 >
                   {OPT_KEYS.map((k) => {
                     const selected = picked === k;
-                    const isCorrectOpt = showTeacherKey && k === q.correct;
+                    const isCorrectOpt = isRevealed && Boolean(q.correct) && k === q.correct;
+                    const isWrongSelected = isRevealed && Boolean(q.correct) && selected && k !== q.correct;
                     return (
                       <button
                         key={k}
@@ -1095,9 +1158,11 @@ export const McqTestRunner: React.FC<McqTestRunnerProps> = ({
                         } ${
                           isCorrectOpt
                             ? 'border-emerald-500 bg-emerald-50 font-bold text-emerald-950 ring-1 ring-emerald-500 dark:bg-emerald-950/50 dark:text-emerald-100'
-                            : selected
-                              ? 'border-[#7c1627] bg-[#fcf3f5] font-bold text-[#7c1627] ring-1 ring-[#7c1627] dark:bg-[#3a1a20] dark:text-[#f8c4cd]'
-                              : 'border-slate-200 bg-slate-50/70 font-medium text-slate-800 hover:border-[#7c1627]/50 hover:bg-[#fcf3f5]/40 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-100'
+                            : isWrongSelected
+                              ? 'border-rose-500 bg-rose-50 font-bold text-rose-900 ring-1 ring-rose-500 dark:bg-rose-950/50 dark:text-rose-100'
+                              : selected
+                                ? 'border-[#7c1627] bg-[#fcf3f5] font-bold text-[#7c1627] ring-1 ring-[#7c1627] dark:bg-[#3a1a20] dark:text-[#f8c4cd]'
+                                : 'border-slate-200 bg-white font-medium text-slate-800 hover:border-[#7c1627]/50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
                         }`}
                       >
                         <span
@@ -1106,9 +1171,11 @@ export const McqTestRunner: React.FC<McqTestRunnerProps> = ({
                           } ${
                             isCorrectOpt
                               ? 'bg-emerald-600 text-white'
-                              : selected
-                                ? 'bg-[#7c1627] text-white'
-                                : 'bg-white text-slate-600 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-600'
+                              : isWrongSelected
+                                ? 'bg-rose-600 text-white'
+                                : selected
+                                  ? 'bg-[#7c1627] text-white'
+                                  : 'bg-white text-slate-700 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-600'
                           }`}
                         >
                           <span className="leading-none">{k}</span>
@@ -1119,6 +1186,11 @@ export const McqTestRunner: React.FC<McqTestRunnerProps> = ({
                     );
                   })}
                 </div>
+                {isRevealed && !q.correct && (
+                  <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1 text-[10.5px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                    এই প্রশ্নের উত্তর এখনো সেট করা হয়নি — উপরে A/B/C/D থেকে সঠিক উত্তর সিলেক্ট করুন।
+                  </p>
+                )}
               </div>
             );
           })

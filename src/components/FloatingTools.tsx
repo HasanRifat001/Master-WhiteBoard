@@ -10,17 +10,23 @@ export interface GeometryDrawPayload {
   originY?: number; // screen clientY center
   armPx?: number; // optional angle arm length in px
   arcDeg?: number; // optional compass arc span in degrees
+  startAngleDeg?: number; // optional compass arc start angle in degrees (0 = right, CCW)
+  color?: string; // optional override stroke color
+  centerDot?: boolean; // draw center pin dot on arcs/circles
+  arcOnly?: boolean; // when true, stamp only the curved angle arc + label (no arm lines)
   labelText?: string; // optional exact measurement label (e.g., "7.5 cm", "37°", "r = 3.0 cm")
 }
 
 interface FloatingToolsProps {
   activeTools: FloatingTool[];
   onCloseTool: (tool: FloatingTool) => void;
-  onDrawCompassCircle?: (radiusPx: number, originX?: number, originY?: number, labelText?: string) => void;
+  onDrawCompassCircle?: (radiusPx: number, originX?: number, originY?: number, labelText?: string, color?: string, centerDot?: boolean) => void;
   onDrawGeometry?: (payload: GeometryDrawPayload) => void;
   zoom: number;
   onZoomChange: (z: number) => void;
 }
+
+const GEOM_COLOR_SWATCHES = ['#7c1627', '#1e293b', '#2563eb', '#16a34a', '#c92a2a', '#9333ea', '#ea580c'];
 
 export const FloatingTools: React.FC<FloatingToolsProps> = ({
   activeTools,
@@ -114,8 +120,18 @@ export const FloatingTools: React.FC<FloatingToolsProps> = ({
         <CompassOverlay
           onClose={() => onCloseTool('compass')}
           onDrawCircle={onDrawCompassCircle}
-          onDrawArc={(radiusPx, arcDeg, cx, cy, labelText) =>
-            onDrawGeometry?.({ kind: 'arc', value: radiusPx, arcDeg, originX: cx, originY: cy, labelText })
+          onDrawArc={(radiusPx, arcDeg, startAngleDeg, cx, cy, labelText, color, centerDot) =>
+            onDrawGeometry?.({
+              kind: 'arc',
+              value: radiusPx,
+              arcDeg,
+              startAngleDeg,
+              color,
+              centerDot,
+              originX: cx,
+              originY: cy,
+              labelText,
+            })
           }
         />
       )}
@@ -263,6 +279,7 @@ const RulerOverlay: React.FC<{
   const [pos, setPos] = useState({ x: 180, y: 220 });
   const [angle, setAngle] = useState(0);
   const [lengthCm, setLengthCm] = useState(8);
+  const [strokeColor, setStrokeColor] = useState('#7c1627');
   const [showLabel, setShowLabel] = useState(true);
   const elRef = useRef<HTMLDivElement | null>(null);
   const modeRef = useRef<{
@@ -336,11 +353,12 @@ const RulerOverlay: React.FC<{
             y={0}
             width={highlightPx}
             height={10}
-            fill="rgba(201, 42, 42, 0.35)"
+            fill={strokeColor}
+            fillOpacity="0.28"
           />
-          <line x1={10} y1={1} x2={10 + highlightPx} y2={1} stroke="#c92a2a" strokeWidth="3" />
-          <circle cx={10} cy={6} r="3" fill="#7c1627" />
-          <circle cx={10 + highlightPx} cy={6} r="3" fill="#c92a2a" />
+          <line x1={10} y1={1} x2={10 + highlightPx} y2={1} stroke={strokeColor} strokeWidth="3" />
+          <circle cx={10} cy={6} r="3" fill={strokeColor} />
+          <circle cx={10 + highlightPx} cy={6} r="3" fill={strokeColor} />
 
           {Array.from({ length: maxCmTick * 10 + 1 }, (_, i) => {
             const x = 10 + i * (PX_PER_CM / 10);
@@ -406,67 +424,119 @@ const RulerOverlay: React.FC<{
         </div>
       </div>
 
-      {/* Exact Measurement Control Bar */}
-      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 px-3 py-1.5 text-[11px] shadow-lg backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
-        <label className="flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-200">
-          Length
+      {/* Advanced Ruler Control Bar */}
+      <div className="mt-2 flex flex-col gap-1.5 rounded-xl border border-slate-200 bg-white/95 px-3 py-2 text-[11px] shadow-lg backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-200">
+            Len
+            <input
+              type="number"
+              min={0.5}
+              max={20}
+              step={0.5}
+              value={lengthCm}
+              onChange={(e) => setLengthCm(Number(e.target.value))}
+              className="w-14 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-xs font-bold text-[#7c1627] outline-none focus:border-[#7c1627] dark:border-slate-600 dark:bg-slate-800 dark:text-[#f1a7b3]"
+            />
+            <span className="font-mono text-[10px] text-slate-500">cm</span>
+          </label>
           <input
-            type="number"
+            type="range"
             min={0.5}
             max={20}
             step={0.5}
-            value={lengthCm}
+            value={clampedCm}
             onChange={(e) => setLengthCm(Number(e.target.value))}
-            className="w-14 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-xs font-bold text-[#7c1627] outline-none focus:border-[#7c1627] dark:border-slate-600 dark:bg-slate-800 dark:text-[#f1a7b3]"
+            className="w-24 accent-[#7c1627]"
           />
-          <span className="font-mono text-slate-500">cm</span>
-        </label>
-        <label className="flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-200">
-          Angle
-          <input
-            type="number"
-            min={-180}
-            max={180}
-            step={1}
-            value={angle}
-            onChange={(e) => setAngle(Math.max(-180, Math.min(180, Number(e.target.value) || 0)))}
-            className="w-14 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-xs font-bold outline-none focus:border-[#7c1627] dark:border-slate-600 dark:bg-slate-800 dark:text-white"
-          />
-          <span className="font-mono text-slate-500">°</span>
-        </label>
-        <label className="flex cursor-pointer items-center gap-1 text-slate-600 dark:text-slate-300">
-          <input
-            type="checkbox"
-            checked={showLabel}
-            onChange={(e) => setShowLabel(e.target.checked)}
-            className="accent-[#7c1627]"
-          />
-          Label
-        </label>
-        <button
-          type="button"
-          onClick={() => {
-            // Exact screen midpoint of the highlighted red top edge (10..10+highlightPx, y=2)
-            const localCx = width / 2;
-            const localCy = 34;
-            const segMidX = 10 + highlightPx / 2 - localCx;
-            const segMidY = 2 - localCy;
-            const rad = (angle * Math.PI) / 180;
-            const originX = pos.x + localCx + segMidX * Math.cos(rad) - segMidY * Math.sin(rad);
-            const originY = pos.y + localCy + segMidX * Math.sin(rad) + segMidY * Math.cos(rad);
-            onDrawLine({
-              kind: 'line',
-              value: Math.round(clampedCm * PX_PER_CM),
-              angleDeg: angle,
-              originX,
-              originY,
-              labelText: showLabel ? fmtCm(clampedCm) : undefined,
-            });
-          }}
-          className="whitespace-nowrap rounded-lg bg-[#7c1627] px-2.5 py-1 text-[11px] font-bold text-white shadow hover:bg-[#61111e]"
-        >
-          ✎ Draw Line
-        </button>
+          <label className="flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-200">
+            Ang
+            <input
+              type="number"
+              min={-180}
+              max={180}
+              step={1}
+              value={angle}
+              onChange={(e) => setAngle(Math.max(-180, Math.min(180, Number(e.target.value) || 0)))}
+              className="w-14 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-xs font-bold outline-none focus:border-[#7c1627] dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+            />
+            <span className="font-mono text-[10px] text-slate-500">°</span>
+          </label>
+          <label className="flex cursor-pointer items-center gap-1 text-slate-600 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={showLabel}
+              onChange={(e) => setShowLabel(e.target.checked)}
+              className="accent-[#7c1627]"
+            />
+            Label
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1">
+            {[-45, 0, 30, 45, 60, 90].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setAngle(preset)}
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold transition ${
+                  angle === preset
+                    ? 'bg-[#7c1627] text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {preset}°
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
+            {GEOM_COLOR_SWATCHES.slice(0, 5).map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setStrokeColor(c)}
+                className={`h-4 w-4 rounded-full border-2 ${
+                  strokeColor === c ? 'border-slate-900 dark:border-white' : 'border-slate-300'
+                }`}
+                style={{ backgroundColor: c }}
+                title="Line color"
+              />
+            ))}
+            <input
+              type="color"
+              value={strokeColor}
+              onChange={(e) => setStrokeColor(e.target.value)}
+              className="h-5 w-5 cursor-pointer rounded border border-slate-300 bg-transparent p-0"
+              title="Custom color"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                // Exact screen midpoint of the highlighted top edge (10..10+highlightPx, y=2)
+                const localCx = width / 2;
+                const localCy = 34;
+                const segMidX = 10 + highlightPx / 2 - localCx;
+                const segMidY = 2 - localCy;
+                const rad = (angle * Math.PI) / 180;
+                const originX = pos.x + localCx + segMidX * Math.cos(rad) - segMidY * Math.sin(rad);
+                const originY = pos.y + localCy + segMidX * Math.sin(rad) + segMidY * Math.cos(rad);
+                onDrawLine({
+                  kind: 'line',
+                  value: Math.round(clampedCm * PX_PER_CM),
+                  angleDeg: angle,
+                  color: strokeColor,
+                  originX,
+                  originY,
+                  labelText: showLabel ? `${fmtCm(clampedCm)} (${Math.round(clampedCm * 10)} mm)` : undefined,
+                });
+              }}
+              className="ml-1 whitespace-nowrap rounded-lg bg-[#7c1627] px-2.5 py-1 text-[11px] font-bold text-white shadow hover:bg-[#61111e]"
+            >
+              ✎ Draw Line
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -666,6 +736,24 @@ const ProtractorOverlay: React.FC<{
               kind: 'angle',
               value: clampedAngle,
               armPx: Math.round(clampedArmCm * PX_PER_CM),
+              arcOnly: true,
+              originX: pos.x + 170,
+              originY: pos.y + 172,
+              labelText: showLabel ? `${clampedAngle}°` : undefined,
+            })
+          }
+          title="Stamp only the curved angle arc between 2 existing lines"
+          className="whitespace-nowrap rounded-lg border border-[#7c1627] bg-white px-2 py-1 text-[11px] font-bold text-[#7c1627] hover:bg-[#fcf3f5] dark:bg-slate-800 dark:text-[#f1a7b3]"
+        >
+          Arc Only
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            onDrawAngle({
+              kind: 'angle',
+              value: clampedAngle,
+              armPx: Math.round(clampedArmCm * PX_PER_CM),
               originX: pos.x + 170,
               originY: pos.y + 172,
               labelText: showLabel ? `${clampedAngle}°` : undefined,
@@ -682,24 +770,49 @@ const ProtractorOverlay: React.FC<{
 
 const CompassOverlay: React.FC<{
   onClose: () => void;
-  onDrawCircle?: (r: number, originX?: number, originY?: number, labelText?: string) => void;
-  onDrawArc?: (r: number, arcDeg: number, originX?: number, originY?: number, labelText?: string) => void;
+  onDrawCircle?: (r: number, originX?: number, originY?: number, labelText?: string, color?: string, centerDot?: boolean) => void;
+  onDrawArc?: (
+    r: number,
+    arcDeg: number,
+    startAngleDeg: number,
+    originX?: number,
+    originY?: number,
+    labelText?: string,
+    color?: string,
+    centerDot?: boolean
+  ) => void;
 }> = ({ onClose, onDrawCircle, onDrawArc }) => {
   const [radiusCm, setRadiusCm] = useState(3);
-  const [arcDeg, setArcDeg] = useState(180);
+  const [arcDeg, setArcDeg] = useState(120);
+  const [startAngle, setStartAngle] = useState(0);
+  const [strokeColor, setStrokeColor] = useState('#7c1627');
   const [showLabel, setShowLabel] = useState(true);
+  const [centerDot, setCenterDot] = useState(true);
   const [pos, setPos] = useState({ x: 380, y: 180 });
   const dragRef = useRef<{ dx: number; dy: number } | null>(null);
 
   const clampedCm = Math.max(0.5, Math.min(8, Number.isFinite(radiusCm) ? radiusCm : 3));
-  const clampedArc = Math.max(10, Math.min(360, Number.isFinite(arcDeg) ? Math.round(arcDeg) : 180));
+  const clampedArc = Math.max(10, Math.min(360, Number.isFinite(arcDeg) ? Math.round(arcDeg) : 120));
+  const clampedStart = ((Math.round(Number.isFinite(startAngle) ? startAngle : 0) % 360) + 360) % 360;
   const radiusPx = Math.round(clampedCm * PX_PER_CM);
   const label = showLabel ? `r = ${fmtCm(clampedCm)}` : undefined;
+
+  // Live SVG arc preview math
+  const prevR = Math.max(16, Math.min(48, Math.round(clampedCm * 6)));
+  const prevCx = 80;
+  const prevCy = 58;
+  const sRad = (clampedStart * Math.PI) / 180;
+  const eRad = ((clampedStart + clampedArc) * Math.PI) / 180;
+  const sx = prevCx + prevR * Math.cos(sRad);
+  const sy = prevCy - prevR * Math.sin(sRad);
+  const ex = prevCx + prevR * Math.cos(eRad);
+  const ey = prevCy - prevR * Math.sin(eRad);
+  const large = clampedArc > 180 ? 1 : 0;
 
   return (
     <div
       style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}
-      className="no-print fixed left-0 top-0 z-40 w-64 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95"
+      className="no-print fixed left-0 top-0 z-40 w-[290px] rounded-xl border border-slate-200 bg-white/95 p-3 shadow-2xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95"
     >
       <div
         onPointerDown={(e) => {
@@ -713,9 +826,9 @@ const CompassOverlay: React.FC<{
         }}
         onPointerUp={() => (dragRef.current = null)}
         onPointerCancel={() => (dragRef.current = null)}
-        className="mb-2 flex cursor-move items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200"
+        className="mb-2 flex cursor-move items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100"
       >
-        <span>Compass (Exact cm &amp; Arc°)</span>
+        <span>Compass · Any Arc &amp; Circle</span>
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
@@ -725,93 +838,167 @@ const CompassOverlay: React.FC<{
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
-      <div className="mb-2 flex justify-center">
-        <svg width="160" height="92" viewBox="0 0 160 92">
-          <circle cx="80" cy="14" r="7" fill="#7c1627" />
-          <line x1="80" y1="18" x2="80" y2="82" stroke="#334155" strokeWidth="3.5" />
-          <line
-            x1="80"
-            y1="18"
-            x2={80 + Math.min(68, radiusPx * 0.25)}
-            y2="80"
-            stroke="#c92a2a"
-            strokeWidth="3.5"
-          />
-          <circle cx={80 + Math.min(68, radiusPx * 0.25)} cy="80" r="3" fill="#c92a2a" />
-          <path
-            d={`M 80 78 A ${Math.min(68, radiusPx * 0.25)} 10 0 1 ${80 + Math.min(68, radiusPx * 0.25)} 78`}
-            fill="none"
-            stroke="#7c1627"
-            strokeDasharray="3 3"
-          />
+
+      {/* Live Preview of Exact Arc / Circle */}
+      <div className="mb-2 flex justify-center rounded-lg border border-slate-200 bg-slate-50 py-1 dark:border-slate-700 dark:bg-slate-950">
+        <svg width="160" height="116" viewBox="0 0 160 116">
+          <line x1="16" y1={prevCy} x2="144" y2={prevCy} stroke="#cbd5e1" strokeWidth="1" strokeDasharray="3 3" />
+          <line x1={prevCx} y1="8" x2={prevCx} y2="108" stroke="#cbd5e1" strokeWidth="1" strokeDasharray="3 3" />
+          {clampedArc >= 360 ? (
+            <circle cx={prevCx} cy={prevCy} r={prevR} fill={strokeColor} fillOpacity="0.08" stroke={strokeColor} strokeWidth="2.4" />
+          ) : (
+            <>
+              <path
+                d={`M ${sx} ${sy} A ${prevR} ${prevR} 0 ${large} 0 ${ex} ${ey}`}
+                fill="none"
+                stroke={strokeColor}
+                strokeWidth="2.6"
+                strokeLinecap="round"
+              />
+              <line x1={prevCx} y1={prevCy} x2={sx} y2={sy} stroke="#64748b" strokeWidth="1.2" strokeDasharray="3 2" />
+              <line x1={prevCx} y1={prevCy} x2={ex} y2={ey} stroke={strokeColor} strokeWidth="1.2" strokeDasharray="3 2" />
+              <circle cx={sx} cy={sy} r="3" fill="#475569" />
+              <circle cx={ex} cy={ey} r="3.5" fill={strokeColor} />
+            </>
+          )}
+          {centerDot && <circle cx={prevCx} cy={prevCy} r="3.2" fill="#c92a2a" />}
+          <text x={prevCx + 6} y={110} fontSize="9" fontFamily="IBM Plex Mono,monospace" fill="#475569">
+            r={fmtCm(clampedCm)} · {clampedStart}°→{(clampedStart + clampedArc) % 360}°
+          </text>
         </svg>
       </div>
 
-      <div className="mb-2 grid grid-cols-2 gap-2 text-[11px]">
-        <label className="flex flex-col gap-0.5 font-semibold text-slate-600 dark:text-slate-300">
-          Radius (cm)
+      {/* Radius, Start Angle, Arc Span */}
+      <div className="mb-1.5 space-y-1.5 text-[11px]">
+        <label className="block font-semibold text-slate-700 dark:text-slate-200">
+          <div className="flex justify-between">
+            <span>Radius (Size)</span>
+            <span className="font-mono text-[#7c1627] dark:text-[#f1a7b3]">
+              {fmtCm(clampedCm)} ({radiusPx} px)
+            </span>
+          </div>
           <input
-            type="number"
+            type="range"
             min={0.5}
             max={8}
-            step={0.5}
-            value={radiusCm}
+            step={0.25}
+            value={clampedCm}
             onChange={(e) => setRadiusCm(Number(e.target.value))}
-            className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 font-mono text-xs font-bold text-[#7c1627] outline-none focus:border-[#7c1627] dark:border-slate-600 dark:bg-slate-800 dark:text-[#f1a7b3]"
+            className="mt-0.5 w-full accent-[#7c1627]"
           />
         </label>
-        <label className="flex flex-col gap-0.5 font-semibold text-slate-600 dark:text-slate-300">
-          Arc Span (°)
-          <input
-            type="number"
-            min={10}
-            max={360}
-            step={5}
-            value={arcDeg}
-            onChange={(e) => setArcDeg(Number(e.target.value))}
-            className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 font-mono text-xs font-bold outline-none focus:border-[#7c1627] dark:border-slate-600 dark:bg-slate-800 dark:text-white"
-          />
-        </label>
+
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex flex-col gap-0.5 font-semibold text-slate-600 dark:text-slate-300">
+            Start Angle (°)
+            <input
+              type="number"
+              min={0}
+              max={360}
+              step={5}
+              value={startAngle}
+              onChange={(e) => setStartAngle(Number(e.target.value))}
+              className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-0.5 font-mono text-xs font-bold outline-none focus:border-[#7c1627] dark:border-slate-600 dark:bg-slate-800 dark:text-white"
+            />
+          </label>
+          <label className="flex flex-col gap-0.5 font-semibold text-slate-600 dark:text-slate-300">
+            Arc Span (°)
+            <input
+              type="number"
+              min={10}
+              max={360}
+              step={5}
+              value={arcDeg}
+              onChange={(e) => setArcDeg(Number(e.target.value))}
+              className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-0.5 font-mono text-xs font-bold text-[#7c1627] outline-none focus:border-[#7c1627] dark:border-slate-600 dark:bg-slate-800 dark:text-[#f1a7b3]"
+            />
+          </label>
+        </div>
+
+        <input
+          type="range"
+          min={10}
+          max={360}
+          step={5}
+          value={clampedArc}
+          onChange={(e) => setArcDeg(Number(e.target.value))}
+          className="w-full accent-[#7c1627]"
+        />
+
+        <div className="flex flex-wrap gap-1">
+          {[45, 60, 90, 120, 180, 270, 360].map((sp) => (
+            <button
+              key={sp}
+              type="button"
+              onClick={() => setArcDeg(sp)}
+              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold transition ${
+                clampedArc === sp
+                  ? 'bg-[#7c1627] text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              {sp}°
+            </button>
+          ))}
+        </div>
       </div>
 
-      <input
-        type="range"
-        min={0.5}
-        max={8}
-        step={0.5}
-        value={clampedCm}
-        onChange={(e) => setRadiusCm(Number(e.target.value))}
-        className="mb-1.5 w-full accent-[#7c1627]"
-      />
+      {/* Color swatches + toggles */}
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          {GEOM_COLOR_SWATCHES.slice(0, 6).map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setStrokeColor(c)}
+              className={`h-4 w-4 rounded-full border-2 ${
+                strokeColor === c ? 'border-slate-900 dark:border-white' : 'border-slate-300'
+              }`}
+              style={{ backgroundColor: c }}
+              title="Arc / circle color"
+            />
+          ))}
+          <input
+            type="color"
+            value={strokeColor}
+            onChange={(e) => setStrokeColor(e.target.value)}
+            className="h-5 w-5 cursor-pointer rounded border border-slate-300 bg-transparent p-0"
+            title="Custom color"
+          />
+        </div>
+      </div>
 
-      <label className="mb-2 flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-        <input
-          type="checkbox"
-          checked={showLabel}
-          onChange={(e) => setShowLabel(e.target.checked)}
-          className="accent-[#7c1627]"
-        />
-        Show radius label ({fmtCm(clampedCm)} · {radiusPx} px)
-      </label>
+      <div className="mb-2 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+        <label className="flex cursor-pointer items-center gap-1">
+          <input type="checkbox" checked={showLabel} onChange={(e) => setShowLabel(e.target.checked)} className="accent-[#7c1627]" />
+          Label
+        </label>
+        <label className="flex cursor-pointer items-center gap-1">
+          <input type="checkbox" checked={centerDot} onChange={(e) => setCenterDot(e.target.checked)} className="accent-[#7c1627]" />
+          Center Dot
+        </label>
+      </div>
 
       <div className="grid grid-cols-2 gap-1.5">
         <button
           type="button"
-          onClick={() => onDrawCircle?.(radiusPx, pos.x + 128, pos.y + 115, label)}
+          onClick={() => onDrawCircle?.(radiusPx, pos.x + 145, pos.y + 130, label, strokeColor, centerDot)}
           className="rounded-md bg-[#7c1627] px-2 py-1.5 text-[11px] font-bold text-white hover:bg-[#61111e]"
         >
           Circle 360°
         </button>
         <button
           type="button"
-          onClick={() => onDrawArc?.(radiusPx, clampedArc, pos.x + 128, pos.y + 115, label)}
-          className="rounded-md border border-[#7c1627] bg-[#fcf3f5] px-2 py-1.5 text-[11px] font-bold text-[#7c1627] hover:bg-[#f6dfe4]"
+          onClick={() =>
+            onDrawArc?.(radiusPx, clampedArc, clampedStart, pos.x + 145, pos.y + 130, label, strokeColor, centerDot)
+          }
+          className="rounded-md border border-[#7c1627] bg-[#fcf3f5] px-2 py-1.5 text-[11px] font-bold text-[#7c1627] hover:bg-[#f6dfe4] dark:bg-[#2a151b] dark:text-[#f1a7b3]"
         >
           Arc {clampedArc}°
         </button>
       </div>
       <div className="mt-1.5 text-center text-[10px] text-slate-400">
-        Move compass to target spot, then tap Circle / Arc
+        Drag compass to pivot point, pick color &amp; angles, then tap draw
       </div>
     </div>
   );

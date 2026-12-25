@@ -353,8 +353,20 @@ export const TutorTrackerModal: React.FC<TutorTrackerModalProps> = ({
     try {
       await signInWithPopup(auth, googleProvider);
       toast('Signed in! Syncing cloud records...');
-    } catch {
-      setSyncError('Google Sign-In was cancelled or blocked. Local storage remains active.');
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'master-whiteboard-1.onrender.com';
+      if (code === 'auth/unauthorized-domain') {
+        setSyncError(
+          `এই ডোমেইন (${host}) Firebase-এ অনুমোদিত নয়। Firebase Console → Authentication → Settings → Authorized domains-এ "${host}" যোগ করুন। (নোট: Firebase ছাড়াই manual WhatsApp মেসেজ কাজ করবে।)`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setSyncError('ব্রাউজার Google Login popup ব্লক করেছে। Popup allow করে আবার চেষ্টা করুন। (Manual WhatsApp লগইন ছাড়াই কাজ করবে।)');
+      } else if (code === 'auth/popup-closed-by-user') {
+        setSyncError('Sign-In বাতিল করা হয়েছে। Local storage ও manual WhatsApp চালু আছে।');
+      } else {
+        setSyncError(`Google Sign-In হয়নি (${code || 'unknown'}). Local storage ও manual WhatsApp চালু আছে।`);
+      }
     }
   };
 

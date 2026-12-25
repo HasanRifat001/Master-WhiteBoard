@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Eye, EyeOff, Plus, Trash2, X } from 'lucide-react';
 import { InkStroke, PALETTE } from '../../types';
 import { svgToDataUrl } from '../../lib/inkEngine';
 import { evaluateMath } from '../../lib/mathEval';
@@ -19,6 +19,19 @@ interface MathLabProps {
   onClose: () => void;
 }
 
+interface GraphPlot {
+  id: string;
+  expr: string;
+  color: string;
+  visible: boolean;
+}
+
+const PLOT_COLORS = ['#c92a2a', '#2563eb', '#16a34a', '#9333ea', '#ea580c', '#0891b2', '#d97706', '#e11d48'];
+
+function escSvgText(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 /**
  * Extracts likely plottable y = f(x) equations from written page notes.
  */
@@ -27,7 +40,7 @@ export function extractEquationsFromText(text: string): string[] {
   const lines = text.split('\n');
   for (const raw of lines) {
     const line = raw.trim();
-    const m = /(?:y|f\(x\))\s*=\s*([0-9a-zA-Z_+\-*/^().\sπ√]+)/i.exec(line);
+    const m = /(?:y|f\(x\))\s*=\s*([0-9a-zA-Z_+\-*/^().\sπ√²³–−×÷]+)/i.exec(line);
     if (m && m[1]) {
       const cleaned = m[1]
         .replace(/²/g, '^2')
@@ -313,14 +326,43 @@ export const MathLab: React.FC<MathLabProps> = ({
   onClose,
 }) => {
   const detected = extractEquationsFromText(pageText);
-  const [expr, setExpr] = useState(initialExpr || detected[0] || 'x^2 - 4');
-  const [color, setColor] = useState(darkInkBg ? '#facc15' : '#c92a2a');
+  const [plots, setPlots] = useState<GraphPlot[]>(() => {
+    if (initialExpr) {
+      return [{ id: uid(), expr: initialExpr, color: darkInkBg ? '#facc15' : PLOT_COLORS[0], visible: true }];
+    }
+    if (detected.length > 0) {
+      return detected.slice(0, 3).map((eq, idx) => ({
+        id: uid(),
+        expr: eq,
+        color: PLOT_COLORS[idx % PLOT_COLORS.length],
+        visible: true,
+      }));
+    }
+    return [
+      { id: uid(), expr: 'x^2 - 4', color: darkInkBg ? '#facc15' : '#c92a2a', visible: true },
+      { id: uid(), expr: '2*x - 1', color: darkInkBg ? '#38bdf8' : '#2563eb', visible: true },
+    ];
+  });
+  const [xMin, setXMin] = useState(-6);
+  const [xMax, setXMax] = useState(6);
+  const [yMin, setYMin] = useState(-6);
+  const [yMax, setYMax] = useState(6);
+  const [showGrid, setShowGrid] = useState(true);
+  const [showLegend, setShowLegend] = useState(true);
+  const [frameDark, setFrameDark] = useState(darkInkBg);
   const [includeAxes, setIncludeAxes] = useState(true);
   const [degPlot, setDegPlot] = useState(false);
   const [err, setErr] = useState('');
 
   useEffect(() => {
-    if (initialExpr) setExpr(initialExpr);
+    if (!initialExpr) return;
+    setPlots((prev) => {
+      if (prev.some((p) => p.expr.trim() === initialExpr.trim())) return prev;
+      return [
+        ...prev,
+        { id: uid(), expr: initialExpr, color: PLOT_COLORS[prev.length % PLOT_COLORS.length], visible: true },
+      ];
+    });
   }, [initialExpr]);
 
   const [geomTab, setGeomTab] = useState<'3d' | 'stamps'>('3d');
@@ -330,44 +372,180 @@ export const MathLab: React.FC<MathLabProps> = ({
   const dragRef = useRef<{ px: number; py: number; rx: number; ry: number } | null>(null);
   const cv3dRef = useRef<HTMLCanvasElement | null>(null);
 
-  const handlePlot = (overrideExpr?: string) => {
+  const safeBounds = useMemo(() => {
+    const xmin = Number.isFinite(xMin) ? xMin : -6;
+    const xmax = Number.isFinite(xMax) && xMax > xmin ? xMax : xmin + 12;
+    const ymin = Number.isFinite(yMin) ? yMin : -6;
+    const ymax = Number.isFinite(yMax) && yMax > ymin ? yMax : ymin + 12;
+    return { xmin, xmax, ymin, ymax };
+  }, [xMin, xMax, yMin, yMax]);
+
+  const buildPlotFrameSvg = useMemo(() => {
+    const W = 560;
+    const H = 380;
+    const padL = 42;
+    const padR = 20;
+    const padT = 22;
+    const padB = 34;
+    const innerW = W - padL - padR;
+    const innerH = H - padT - padB;
+    const { xmin, xmax, ymin, ymax } = safeBounds;
+    const xSpan = xmax - xmin;
+    const ySpan = ymax - ymin;
+
+    const sx = (x: number) => padL + ((x - xmin) / xSpan) * innerW;
+    const sy = (y: number) => padT + ((ymax - y) / ySpan) * innerH;
+
+    const bg = frameDark ? '#0f172a' : '#ffffff';
+    const borderCol = frameDark ? '#334155' : '#cbd5e1';
+    const gridCol = frameDark ? '#1e293b' : '#e2e8f0';
+    const axisCol = frameDark ? '#e2e8f0' : '#0f172a';
+    const tickCol = frameDark ? '#94a3b8' : '#475569';
+
+    const niceStep = (span: number) => {
+      const rough = span / 8;
+      if (rough <= 0.5) return 0.5;
+      if (rough <= 1) return 1;
+      if (rough <= 2) return 2;
+      if (rough <= 5) return 5;
+      return Math.ceil(rough / 5) * 5;
+    };
+    const xStep = niceStep(xSpan);
+    const yStep = niceStep(ySpan);
+
+    const gridLines: string[] = [];
+    const tickLabels: string[] = [];
+
+    for (let x = Math.ceil(xmin / xStep) * xStep; x <= xmax + 1e-6; x += xStep) {
+      const px = sx(x).toFixed(1);
+      if (showGrid) {
+        gridLines.push(`<line x1="${px}" y1="${padT}" x2="${px}" y2="${H - padB}" stroke="${gridCol}" stroke-width="1"/>`);
+      }
+      if (Math.abs(x) > 1e-6) {
+        const ay = ymin <= 0 && ymax >= 0 ? Math.min(H - padB - 4, Math.max(padT + 14, sy(0) + 14)) : H - padB + 15;
+        tickLabels.push(`<text x="${px}" y="${ay.toFixed(1)}" text-anchor="middle" font-size="10" font-family="IBM Plex Mono,monospace" fill="${tickCol}">${Number(x.toFixed(1))}</text>`);
+      }
+    }
+    for (let y = Math.ceil(ymin / yStep) * yStep; y <= ymax + 1e-6; y += yStep) {
+      const py = sy(y).toFixed(1);
+      if (showGrid) {
+        gridLines.push(`<line x1="${padL}" y1="${py}" x2="${W - padR}" y2="${py}" stroke="${gridCol}" stroke-width="1"/>`);
+      }
+      if (Math.abs(y) > 1e-6) {
+        const ax = xmin <= 0 && xmax >= 0 ? Math.max(padL + 6, Math.min(W - padR - 6, sx(0) - 7)) : padL - 7;
+        tickLabels.push(`<text x="${ax.toFixed(1)}" y="${(Number(py) + 3).toFixed(1)}" text-anchor="end" font-size="10" font-family="IBM Plex Mono,monospace" fill="${tickCol}">${Number(y.toFixed(1))}</text>`);
+      }
+    }
+
+    const xAxisY = sy(0);
+    const yAxisX = sx(0);
+    const axesParts: string[] = [];
+    if (ymin <= 0 && ymax >= 0) {
+      axesParts.push(`<line x1="${padL}" y1="${xAxisY.toFixed(1)}" x2="${W - padR}" y2="${xAxisY.toFixed(1)}" stroke="${axisCol}" stroke-width="1.8"/>`);
+      axesParts.push(`<polygon points="${W - padR},${xAxisY.toFixed(1)} ${W - padR - 7},${(xAxisY - 4).toFixed(1)} ${W - padR - 7},${(xAxisY + 4).toFixed(1)}" fill="${axisCol}"/>`);
+      axesParts.push(`<text x="${W - padR - 4}" y="${(xAxisY - 7).toFixed(1)}" text-anchor="end" font-size="11" font-weight="700" font-family="IBM Plex Mono,monospace" fill="${axisCol}">x</text>`);
+    }
+    if (xmin <= 0 && xmax >= 0) {
+      axesParts.push(`<line x1="${yAxisX.toFixed(1)}" y1="${H - padB}" x2="${yAxisX.toFixed(1)}" y2="${padT}" stroke="${axisCol}" stroke-width="1.8"/>`);
+      axesParts.push(`<polygon points="${yAxisX.toFixed(1)},${padT} ${(yAxisX - 4).toFixed(1)},${padT + 7} ${(yAxisX + 4).toFixed(1)},${padT + 7}" fill="${axisCol}"/>`);
+      axesParts.push(`<text x="${(yAxisX + 8).toFixed(1)}" y="${padT + 10}" font-size="11" font-weight="700" font-family="IBM Plex Mono,monospace" fill="${axisCol}">y</text>`);
+    }
+
+    const samples = 280;
+    const dx = xSpan / samples;
+    const curvePaths: string[] = [];
+    const legendItems: string[] = [];
+    let validCount = 0;
+
+    for (const p of plots) {
+      if (!p.visible) continue;
+      const cleaned = p.expr.replace(/^\s*(?:y|f\(x\))\s*=/i, '').trim();
+      if (!cleaned) continue;
+      const segs: string[] = [];
+      let curPts: string[] = [];
+      let prevY = NaN;
+      for (let i = 0; i <= samples; i++) {
+        const x = xmin + i * dx;
+        let y: number;
+        try {
+          y = evaluateMath(cleaned, { deg: degPlot, x });
+        } catch {
+          y = NaN;
+        }
+        const jump = Number.isFinite(prevY) && Number.isFinite(y) && Math.abs(y - prevY) > ySpan * 1.4;
+        if (Number.isFinite(y) && y >= ymin - ySpan * 0.4 && y <= ymax + ySpan * 0.4 && !jump) {
+          curPts.push(`${sx(x).toFixed(1)},${sy(y).toFixed(1)}`);
+        } else {
+          if (curPts.length > 1) segs.push(`M ${curPts.join(' L ')}`);
+          curPts = [];
+        }
+        prevY = y;
+      }
+      if (curPts.length > 1) segs.push(`M ${curPts.join(' L ')}`);
+      if (segs.length > 0) {
+        validCount++;
+        curvePaths.push(`<path d="${segs.join(' ')}" fill="none" stroke="${p.color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>`);
+        legendItems.push(`${escSvgText(cleaned)}|${p.color}`);
+      }
+    }
+
+    let legendSvg = '';
+    if (showLegend && legendItems.length > 0) {
+      const boxBg = frameDark ? 'rgba(15,23,42,0.88)' : 'rgba(255,255,255,0.92)';
+      const textCol = frameDark ? '#f8fafc' : '#0f172a';
+      const rows = legendItems.map((entry, idx) => {
+        const [label, col] = entry.split('|');
+        const yOff = padT + 18 + idx * 17;
+        return `<line x1="${padL + 14}" y1="${yOff - 3}" x2="${padL + 30}" y2="${yOff - 3}" stroke="${col}" stroke-width="2.8" stroke-linecap="round"/>
+          <text x="${padL + 36}" y="${yOff}" font-size="11" font-family="IBM Plex Mono,monospace" font-weight="600" fill="${textCol}">y = ${label.slice(0, 22)}</text>`;
+      });
+      const maxLen = Math.max(...legendItems.map((e) => e.split('|')[0].slice(0, 22).length));
+      const boxW = Math.min(240, Math.max(108, maxLen * 7.2 + 54));
+      const boxH = legendItems.length * 17 + 12;
+      legendSvg = `<rect x="${padL + 6}" y="${padT + 4}" width="${boxW}" height="${boxH}" rx="6" fill="${boxBg}" stroke="${borderCol}" stroke-width="1"/>${rows.join('')}`;
+    }
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+      <defs><clipPath id="plotClip"><rect x="${padL}" y="${padT}" width="${innerW}" height="${innerH}"/></clipPath></defs>
+      <rect x="1" y="1" width="${W - 2}" height="${H - 2}" rx="10" fill="${bg}" stroke="${borderCol}" stroke-width="2"/>
+      <g clip-path="url(#plotClip)">${gridLines.join('')}${axesParts.join('')}${curvePaths.join('')}</g>
+      <rect x="${padL}" y="${padT}" width="${innerW}" height="${innerH}" fill="none" stroke="${borderCol}" stroke-width="1"/>
+      ${tickLabels.join('')}
+      ${legendSvg}
+      <text x="${W - padR}" y="${H - 10}" text-anchor="end" font-size="9" font-family="IBM Plex Mono,monospace" fill="${tickCol}">${degPlot ? 'DEG' : 'RAD'} · x:[${xmin},${xmax}] y:[${ymin},${ymax}]</text>
+    </svg>`;
+    return { svg, validCount, W, H };
+  }, [plots, safeBounds, showGrid, showLegend, frameDark, degPlot]);
+
+  const handleAddFramedGraph = () => {
     setErr('');
-    const targetExpr = overrideExpr ?? expr;
-    const cleaned = targetExpr.replace(/^\s*(?:y|f\(x\))\s*=/i, '').trim();
-    if (!cleaned) {
-      setErr('Enter a function such as sin(x) or x^2 - 4.');
+    if (buildPlotFrameSvg.validCount === 0) {
+      setErr('Add at least one valid visible function such as x^2 - 4 or sin(x).');
       return;
     }
+    const label = plots
+      .filter((p) => p.visible && p.expr.trim())
+      .map((p) => p.expr.trim())
+      .join(', ')
+      .slice(0, 42);
+    onInsertStamp(svgToDataUrl(buildPlotFrameSvg.svg), buildPlotFrameSvg.W, buildPlotFrameSvg.H, `Graph: ${label}`);
+  };
+
+  const handlePlotOnAxes = (overrideExpr?: string) => {
+    setErr('');
+    const targetPlots: GraphPlot[] = overrideExpr
+      ? [{ id: 'tmp', expr: overrideExpr, color: PLOT_COLORS[0], visible: true }]
+      : plots.filter((p) => p.visible && p.expr.trim());
+    if (!targetPlots.length) {
+      setErr('Enable or add at least one graph to plot.');
+      return;
+    }
+
     const cx = boardW / 2;
     const cy = boardH / 2;
     const step = 35;
     const maxX = cx / step;
     const maxY = cy / step;
-    const segments: Array<[number, number][]> = [];
-    let cur: [number, number][] = [];
-
-    for (let x = -maxX; x <= maxX; x += 0.05) {
-      let y: number;
-      try {
-        y = evaluateMath(cleaned, { deg: degPlot, x });
-      } catch {
-        y = NaN;
-      }
-      if (Number.isFinite(y) && Math.abs(y) <= maxY + 1.2) {
-        cur.push([
-          Math.round((cx + step * x) * 10) / 10,
-          Math.round((cy - step * y) * 10) / 10,
-        ]);
-      } else {
-        if (cur.length > 1) segments.push(cur);
-        cur = [];
-      }
-    }
-    if (cur.length > 1) segments.push(cur);
-    if (!segments.length) {
-      setErr('Could not plot that expression. Try x^2 - 3, sin(x), cos(x), ln(x).');
-      return;
-    }
     const strokes: InkStroke[] = [];
     if (includeAxes) {
       strokes.push({
@@ -379,17 +557,70 @@ export const MathLab: React.FC<MathLabProps> = ({
         label: 'graph-plot',
       });
     }
-    for (const pts of segments) {
-      strokes.push({
-        id: uid(),
-        kind: 'free',
-        color,
-        width: 3,
-        points: pts,
-        label: 'graph-plot',
-      });
+
+    let plottedCurves = 0;
+    for (const p of targetPlots) {
+      const cleaned = p.expr.replace(/^\s*(?:y|f\(x\))\s*=/i, '').trim();
+      if (!cleaned) continue;
+      const segments: Array<[number, number][]> = [];
+      let cur: [number, number][] = [];
+      for (let x = -maxX; x <= maxX; x += 0.05) {
+        let y: number;
+        try {
+          y = evaluateMath(cleaned, { deg: degPlot, x });
+        } catch {
+          y = NaN;
+        }
+        if (Number.isFinite(y) && Math.abs(y) <= maxY + 1.2) {
+          cur.push([
+            Math.round((cx + step * x) * 10) / 10,
+            Math.round((cy - step * y) * 10) / 10,
+          ]);
+        } else {
+          if (cur.length > 1) segments.push(cur);
+          cur = [];
+        }
+      }
+      if (cur.length > 1) segments.push(cur);
+      if (segments.length) {
+        plottedCurves++;
+        for (const pts of segments) {
+          strokes.push({
+            id: uid(),
+            kind: 'free',
+            color: p.color,
+            width: 3,
+            points: pts,
+            label: 'graph-plot',
+          });
+        }
+      }
+    }
+    if (!plottedCurves) {
+      setErr('Could not plot those expressions. Try x^2 - 3, sin(x), cos(x), ln(x).');
+      return;
     }
     onAddStrokes(strokes);
+  };
+
+  const updatePlot = (id: string, patch: Partial<GraphPlot>) => {
+    setPlots((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  };
+
+  const addPlotRow = (expr = '') => {
+    setPlots((prev) => [
+      ...prev,
+      {
+        id: uid(),
+        expr: expr || 'sin(x)',
+        color: PLOT_COLORS[prev.length % PLOT_COLORS.length],
+        visible: true,
+      },
+    ]);
+  };
+
+  const removePlotRow = (id: string) => {
+    setPlots((prev) => (prev.length > 1 ? prev.filter((p) => p.id !== id) : prev));
   };
 
   // Render interactive 3D wireframe solid
@@ -521,12 +752,18 @@ export const MathLab: React.FC<MathLabProps> = ({
   }, [panel, geomTab, solid, rot]);
 
   if (panel === 'graph') {
+    const previewUrl = svgToDataUrl(buildPlotFrameSvg.svg);
     return (
-      <div className="no-print fixed right-4 top-28 z-40 w-[340px] max-w-[calc(100vw-32px)] rounded-xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-slate-900">
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Function Plotter
-          </h3>
+      <div className="no-print fixed right-4 top-20 z-40 max-h-[84vh] w-[420px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        <div className="mb-2.5 flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Multi-Graph Preview Frame
+            </h3>
+            <p className="text-[10px] text-slate-500">
+              Plot multiple curves with custom colors, then add as a frame or onto board axes
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -536,95 +773,182 @@ export const MathLab: React.FC<MathLabProps> = ({
           </button>
         </div>
 
+        {/* Dedicated Separate Live Graph Frame Preview */}
+        <div className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-inner dark:border-slate-700 dark:bg-slate-950">
+          <img
+            src={previewUrl}
+            alt="Multi-graph live preview frame"
+            className="block h-auto w-full rounded-lg"
+          />
+        </div>
+
         {detected.length > 0 && (
           <div className="mb-2.5 rounded-lg border border-[#7c1627]/20 bg-[#fcf3f5] p-2 dark:border-[#f1a7b3]/20 dark:bg-[#2a151b]">
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#7c1627] dark:text-[#f1a7b3]">
-              Detected on This Page (Tap to Plot)
+              Detected on Page (Tap to Add)
             </div>
             <div className="flex flex-wrap gap-1">
               {detected.map((eq) => (
                 <button
                   key={eq}
                   type="button"
-                  onClick={() => {
-                    setExpr(eq);
-                    handlePlot(eq);
-                  }}
+                  onClick={() => addPlotRow(eq)}
                   className="rounded border border-[#7c1627]/30 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[#7c1627] hover:bg-[#7c1627] hover:text-white dark:bg-slate-900 dark:text-[#f1c4cb]"
                 >
-                  y = {eq}
+                  + y = {eq}
                 </button>
               ))}
             </div>
           </div>
         )}
 
-        <label className="mb-2 block text-xs text-slate-600 dark:text-slate-300">
-          y = f(x)
-          <input
-            type="text"
-            value={expr}
-            onChange={(e) => setExpr(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handlePlot()}
-            placeholder="x^2 - 4"
-            className="mt-1 w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-900 outline-none focus:border-[#7c1627] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
-        </label>
-
-        <div className="mb-3 flex flex-wrap gap-1.5">
-          {['x^2 - 4', 'sin(x)', 'cos(x)', 'tan(x)', '0.2*x^3', 'ln(x)', 'exp(x)', 'sqrt(x)'].map(
-            (preset) => (
+        {/* Per-Plot Equation List with Color Picker, Visibility & Delete */}
+        <div className="mb-2.5 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+              Curves ({plots.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => addPlotRow('sin(x)')}
+              className="flex items-center gap-1 rounded-md border border-[#7c1627]/40 bg-[#fcf3f5] px-2 py-0.5 text-[11px] font-bold text-[#7c1627] hover:bg-[#7c1627] hover:text-white dark:bg-[#2a151b] dark:text-[#f1a7b3]"
+            >
+              <Plus className="h-3 w-3" /> Add Graph
+            </button>
+          </div>
+          {plots.map((p, idx) => (
+            <div
+              key={p.id}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+            >
+              <input
+                type="color"
+                value={p.color}
+                onChange={(e) => updatePlot(p.id, { color: e.target.value })}
+                className="h-6 w-6 shrink-0 cursor-pointer rounded border border-slate-300 bg-transparent p-0"
+                title="Change curve color"
+              />
+              <span className="shrink-0 font-mono text-[10px] font-bold text-slate-500">
+                f{idx + 1}=
+              </span>
+              <input
+                type="text"
+                value={p.expr}
+                onChange={(e) => updatePlot(p.id, { expr: e.target.value })}
+                placeholder="x^2 - 4"
+                className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-900 outline-none focus:border-[#7c1627] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              />
               <button
-                key={preset}
                 type="button"
-                onClick={() => setExpr(preset)}
-                className="rounded border border-slate-200 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-[#7c1627] dark:border-slate-700 dark:text-slate-300"
+                onClick={() => updatePlot(p.id, { visible: !p.visible })}
+                className="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+                title={p.visible ? 'Hide curve' : 'Show curve'}
               >
-                {preset}
+                {p.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5 opacity-50" />}
               </button>
-            )
-          )}
+              <button
+                type="button"
+                onClick={() => removePlotRow(p.id)}
+                disabled={plots.length <= 1}
+                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30 dark:hover:bg-red-950/40"
+                title="Remove curve"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
         </div>
 
-        <div className="mb-3 flex items-center gap-2">
-          <span className="text-xs text-slate-500">Color</span>
+        {/* Quick color presets for the last curve + Function presets */}
+        <div className="mb-2 flex flex-wrap items-center gap-1">
           {PALETTE.slice(0, 7).map((c) => (
             <button
               key={c}
               type="button"
-              onClick={() => setColor(c)}
-              className={`h-5 w-5 rounded-full border-2 ${
-                color === c ? 'border-slate-900 dark:border-white' : 'border-slate-300'
-              }`}
+              onClick={() => {
+                const last = plots[plots.length - 1];
+                if (last) updatePlot(last.id, { color: c });
+              }}
+              className="h-4 w-4 rounded-full border border-slate-300 transition hover:scale-110"
               style={{ backgroundColor: c }}
+              title="Apply color to last curve"
             />
+          ))}
+          <span className="mx-1 text-[10px] text-slate-400">|</span>
+          {['x^2 - 4', 'sin(x)', 'cos(x)', 'tan(x)', '0.2*x^3', 'ln(x)', 'exp(x)', 'sqrt(x)'].map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => addPlotRow(preset)}
+              className="rounded border border-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 hover:border-[#7c1627] dark:border-slate-700 dark:text-slate-300"
+              title="Add preset curve"
+            >
+              +{preset}
+            </button>
           ))}
         </div>
 
-        <div className="mb-3 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
-          <label className="flex items-center gap-1.5">
-            <input
-              type="checkbox"
-              checked={includeAxes}
-              onChange={(e) => setIncludeAxes(e.target.checked)}
-              className="accent-[#7c1627]"
-            />
-            Add 2D Axes
+        {/* Domain Window Controls */}
+        <div className="mb-2.5 grid grid-cols-4 gap-1.5 text-[10px]">
+          <label className="flex flex-col font-semibold text-slate-600 dark:text-slate-300">
+            xMin
+            <input type="number" value={xMin} onChange={(e) => setXMin(Number(e.target.value))} className="mt-0.5 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-950" />
           </label>
-          <label className="flex items-center gap-1.5">
-            <input
-              type="checkbox"
-              checked={degPlot}
-              onChange={(e) => setDegPlot(e.target.checked)}
-              className="accent-[#7c1627]"
-            />
-            Degrees
+          <label className="flex flex-col font-semibold text-slate-600 dark:text-slate-300">
+            xMax
+            <input type="number" value={xMax} onChange={(e) => setXMax(Number(e.target.value))} className="mt-0.5 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-950" />
+          </label>
+          <label className="flex flex-col font-semibold text-slate-600 dark:text-slate-300">
+            yMin
+            <input type="number" value={yMin} onChange={(e) => setYMin(Number(e.target.value))} className="mt-0.5 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-950" />
+          </label>
+          <label className="flex flex-col font-semibold text-slate-600 dark:text-slate-300">
+            yMax
+            <input type="number" value={yMax} onChange={(e) => setYMax(Number(e.target.value))} className="mt-0.5 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-950" />
+          </label>
+        </div>
+
+        {/* Display Options */}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} className="accent-[#7c1627]" />
+            Grid
+          </label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={showLegend} onChange={(e) => setShowLegend(e.target.checked)} className="accent-[#7c1627]" />
+            Legend
+          </label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={frameDark} onChange={(e) => setFrameDark(e.target.checked)} className="accent-[#7c1627]" />
+            Dark Frame
+          </label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={degPlot} onChange={(e) => setDegPlot(e.target.checked)} className="accent-[#7c1627]" />
+            Deg
+          </label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={includeAxes} onChange={(e) => setIncludeAxes(e.target.checked)} className="accent-[#7c1627]" />
+            Axes
           </label>
         </div>
 
         {err && <p className="mb-2 text-xs text-red-600">{err}</p>}
 
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handleAddFramedGraph}
+            className="flex-1 rounded-lg bg-[#7c1627] px-3 py-2 text-xs font-bold text-white shadow hover:bg-[#61111e]"
+          >
+            Add Frame to Board
+          </button>
+          <button
+            type="button"
+            onClick={() => handlePlotOnAxes()}
+            className="rounded-lg border border-[#7c1627] bg-white px-3 py-2 text-xs font-bold text-[#7c1627] hover:bg-[#fcf3f5] dark:bg-slate-800 dark:text-[#f1a7b3]"
+          >
+            Plot on Axes
+          </button>
           <button
             type="button"
             onClick={() =>
@@ -639,16 +963,9 @@ export const MathLab: React.FC<MathLabProps> = ({
                 },
               ])
             }
-            className="rounded-md border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
-            Axes Only
-          </button>
-          <button
-            type="button"
-            onClick={() => handlePlot()}
-            className="flex-1 rounded-md bg-[#7c1627] px-3 py-2 text-xs font-semibold text-white hover:bg-[#61111e]"
-          >
-            Plot on Board
+            Axes
           </button>
         </div>
 

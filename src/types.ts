@@ -45,6 +45,7 @@ export type ShapeKind =
   | 'rtri'
   | 'para'
   | 'trap'
+  | 'star'
   | 'axes';
 
 export type EraserMode = 'stroke' | 'pixel' | 'area';
@@ -171,6 +172,7 @@ export type SubjectPanel =
   | 'voice'
   | 'students'
   | 'imgsearch'
+  | 'google'
   | 'table'
   | 'mcq'
   | 'emoji'

@@ -794,11 +794,12 @@ const PhoneMcqView: React.FC<{ code: string }> = ({ code }) => {
                   ))}
                 </div>
 
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   {quizItems.map((q, idx) => {
                     const pick = myAnswers[idx];
-                    const isRight = Boolean(pick && q.correct && pick === q.correct);
-                    const isWrong = Boolean(pick && q.correct && pick !== q.correct);
+                    const hasKey = Boolean(q.correct);
+                    const isRight = Boolean(pick && hasKey && pick === q.correct);
+                    const isWrong = Boolean(pick && hasKey && pick !== q.correct);
                     const isSkip = !pick;
                     if (reviewFilter === 'wrong' && !isWrong) return null;
                     if (reviewFilter === 'right' && !isRight) return null;
@@ -806,20 +807,21 @@ const PhoneMcqView: React.FC<{ code: string }> = ({ code }) => {
                     return (
                       <div
                         key={idx}
-                        className={`rounded-2xl border p-3.5 shadow-xs ${
+                        className={`rounded-2xl border-2 p-3.5 shadow-sm ${
                           isRight
-                            ? 'border-emerald-200 bg-emerald-50/50'
+                            ? 'border-emerald-400 bg-emerald-50/70'
                             : isWrong
-                            ? 'border-red-200 bg-red-50/50'
+                            ? 'border-red-500 bg-red-50/85'
                             : 'border-slate-200 bg-white'
                         }`}
                       >
                         <div className="mb-2 flex items-start justify-between gap-2">
-                          <div className="text-sm font-bold text-slate-900">
-                            {idx + 1}. {q.question}
+                          <div className="text-sm font-bold leading-snug text-slate-900">
+                            <span className="mr-1 font-mono text-[#7c1627]">Q{idx + 1}.</span>
+                            {q.question}
                           </div>
                           <span
-                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                            className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
                               isRight
                                 ? 'bg-emerald-600 text-white'
                                 : isWrong
@@ -827,26 +829,49 @@ const PhoneMcqView: React.FC<{ code: string }> = ({ code }) => {
                                 : 'bg-slate-200 text-slate-700'
                             }`}
                           >
-                            {isRight ? 'ঠিক' : isWrong ? 'ভুল' : 'স্কিপ'}
+                            {isRight ? '✅ ঠিক' : isWrong ? '❌ ভুল' : 'স্কিপ'}
                           </span>
                         </div>
-                        <div className="space-y-1 text-xs">
+
+                        {hasKey && (
+                          <div
+                            className={`mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl px-2.5 py-1.5 text-[11px] font-bold ${
+                              isWrong
+                                ? 'bg-red-100 text-red-900'
+                                : isRight
+                                ? 'bg-emerald-100 text-emerald-900'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            <span>
+                              তোমার উত্তর: {pick ? `${pick} (${BN_MAP[pick]})` : 'দাওনি'}
+                            </span>
+                            <span className="text-emerald-800">
+                              ✓ সঠিক উত্তর: {q.correct} ({BN_MAP[q.correct as OptKey]})
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5 text-xs">
                           {(['A', 'B', 'C', 'D'] as OptKey[]).map((k) => {
-                            const rightOpt = q.correct === k;
+                            const rightOpt = hasKey && q.correct === k;
                             const wrongPick = pick === k && k !== q.correct;
                             return (
                               <div
                                 key={k}
-                                className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 ${
+                                className={`flex items-center justify-between rounded-xl border-2 px-3 py-2 ${
                                   rightOpt
-                                    ? 'border-emerald-500 bg-emerald-100/70 font-bold text-emerald-950'
+                                    ? 'border-emerald-600 bg-emerald-100 font-extrabold text-emerald-950'
                                     : wrongPick
-                                    ? 'border-red-400 bg-red-100/70 font-bold text-red-900'
-                                    : 'border-slate-200/80 bg-white text-slate-700'
+                                    ? 'border-red-500 bg-red-100 font-extrabold text-red-950'
+                                    : 'border-slate-200 bg-white text-slate-700'
                                 }`}
                               >
-                                <span>
-                                  {k} ({BN_MAP[k]}) {q.options[k] || '—'}
+                                <span className="leading-snug">
+                                  <span className="mr-1 font-mono">{k} ({BN_MAP[k]})</span>
+                                  {q.options[k] || '—'}
+                                  {wrongPick && <span className="ml-1.5 text-[10px] text-red-700">[তোমার উত্তর]</span>}
+                                  {rightOpt && <span className="ml-1.5 text-[10px] text-emerald-700">[সঠিক]</span>}
                                 </span>
                                 {rightOpt && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />}
                                 {wrongPick && <XCircle className="h-4 w-4 shrink-0 text-red-600" />}

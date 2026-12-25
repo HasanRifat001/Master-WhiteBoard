@@ -647,26 +647,180 @@ export function buildCircuitSvg(
     </svg>`;
   }
 
-  // Generic Block / Chip Diagram (for Full Adder, MUX, DEMUX, Encoder, Decoder, Flip-Flops, Custom)
+  // Full Adder internal circuit (2 XOR + 2 AND + 1 OR)
+  if (comp === 'FULL_ADDER') {
+    const a = !!inputs.A;
+    const b = !!inputs.B;
+    const cin = !!inputs.Cin;
+    const xor1 = a !== b;
+    const and1 = a && b;
+    const and2 = xor1 && cin;
+    const s = !!outputs.S;
+    const cout = !!outputs.Cout;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+      ${bg}
+      ${lbl(210, 22, 'FULL ADDER CIRCUIT (2 XOR + 2 AND + 1 OR)', 'middle', '#7c1627', 12)}
+      ${wire(36, 56, 108, 56, a)}${wire(66, 56, 66, 152, a)}${wire(66, 152, 178, 152, a)}
+      ${wire(36, 78, 108, 78, b)}${wire(80, 78, 80, 170, b)}${wire(80, 170, 178, 170, b)}
+      ${wire(36, 114, 150, 114, cin)}${wire(150, 114, 150, 72, cin)}${wire(150, 72, 210, 72, cin)}
+      ${wire(150, 114, 178, 114, cin)}
+      ${wire(156, 67, 170, 67, xor1)}${wire(170, 67, 170, 56, xor1)}${wire(170, 56, 210, 56, xor1)}
+      ${wire(170, 67, 170, 100, xor1)}${wire(170, 100, 178, 100, xor1)}
+      ${wire(262, 64, 368, 64, s)}
+      ${wire(224, 107, 272, 107, and2)}${wire(272, 107, 272, 132, and2)}${wire(272, 132, 294, 132, and2)}
+      ${wire(224, 161, 272, 161, and1)}${wire(272, 161, 272, 150, and1)}${wire(272, 150, 294, 150, and1)}
+      ${wire(344, 141, 368, 141, cout)}
+      <path d="M 102 44 Q 112 67 102 90" fill="none" stroke="#1d4ed8" stroke-width="2.5"/>
+      <path d="M 108 44 Q 118 67 108 90 Q 144 88 158 67 Q 144 46 108 44 Z" fill="#fff" stroke="#1d4ed8" stroke-width="2.5"/>
+      <path d="M 204 42 Q 214 64 204 86" fill="none" stroke="#1d4ed8" stroke-width="2.5"/>
+      <path d="M 210 42 Q 220 64 210 86 Q 248 84 264 64 Q 248 44 210 42 Z" fill="#fff" stroke="#1d4ed8" stroke-width="2.5"/>
+      <path d="M 178 92 L 204 92 A 15 15 0 0 1 204 122 L 178 122 Z" fill="#fff" stroke="#7c1627" stroke-width="2.5"/>
+      <path d="M 178 144 L 204 144 A 15 15 0 0 1 204 174 L 178 174 Z" fill="#fff" stroke="#7c1627" stroke-width="2.5"/>
+      <path d="M 290 122 Q 300 141 290 160 Q 328 158 346 141 Q 328 124 290 122 Z" fill="#fff" stroke="#0f766e" stroke-width="2.5"/>
+      <text x="131" y="70" text-anchor="middle" font-size="8" font-weight="700" fill="#1d4ed8">XOR</text>
+      <text x="234" y="67" text-anchor="middle" font-size="8" font-weight="700" fill="#1d4ed8">XOR</text>
+      <text x="197" y="110" text-anchor="middle" font-size="8" font-weight="700" fill="#7c1627">AND</text>
+      <text x="197" y="162" text-anchor="middle" font-size="8" font-weight="700" fill="#7c1627">AND</text>
+      <text x="316" y="144" text-anchor="middle" font-size="8" font-weight="700" fill="#0f766e">OR</text>
+      ${dot(36, 56, a)}${dot(36, 78, b)}${dot(36, 114, cin)}${dot(368, 64, s)}${dot(368, 141, cout)}
+      ${lbl(20, 60, `A=${a ? 1 : 0}`, 'middle', wireColor(a), 9)}${lbl(20, 82, `B=${b ? 1 : 0}`, 'middle', wireColor(b), 9)}${lbl(20, 118, `Ci=${cin ? 1 : 0}`, 'middle', wireColor(cin), 8.5)}
+      ${lbl(394, 68, `S=${s ? 1 : 0}`, 'middle', wireColor(s), 10)}${lbl(394, 145, `Co=${cout ? 1 : 0}`, 'middle', wireColor(cout), 9.5)}
+    </svg>`;
+  }
+
+  // 4:2 Encoder internal circuit (2 OR gates: Y1 = D2 + D3, Y0 = D1 + D3)
+  if (comp === 'ENCODER_4_2') {
+    const d0 = !!inputs.D0;
+    const d1 = !!inputs.D1;
+    const d2 = !!inputs.D2;
+    const d3 = !!inputs.D3;
+    const y1 = !!outputs.Y1;
+    const y0 = !!outputs.Y0;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+      ${bg}
+      ${lbl(210, 22, '4:2 ENCODER CIRCUIT (Y1=D2+D3, Y0=D1+D3)', 'middle', '#7c1627', 12)}
+      ${wire(52, 56, 110, 56, d0)}
+      ${wire(52, 92, 145, 92, d1)}${wire(145, 92, 145, 142, d1)}${wire(145, 142, 210, 142, d1)}
+      ${wire(52, 128, 125, 128, d2)}${wire(125, 128, 125, 72, d2)}${wire(125, 72, 210, 72, d2)}
+      ${wire(52, 164, 165, 164, d3)}${wire(165, 164, 165, 94, d3)}${wire(165, 94, 210, 94, d3)}${wire(165, 164, 210, 164, d3)}
+      ${wire(280, 83, 355, 83, y1)}${wire(280, 153, 355, 153, y0)}
+      <path d="M 204 58 Q 218 83 204 108 Q 258 106 282 83 Q 258 60 204 58 Z" fill="#fff" stroke="#7c1627" stroke-width="3"/>
+      <path d="M 204 128 Q 218 153 204 178 Q 258 176 282 153 Q 258 130 204 128 Z" fill="#fff" stroke="#7c1627" stroke-width="3"/>
+      ${lbl(238, 87, 'OR', 'middle', '#7c1627', 11)}${lbl(238, 157, 'OR', 'middle', '#7c1627', 11)}
+      ${dot(52, 56, d0)}${dot(52, 92, d1)}${dot(52, 128, d2)}${dot(52, 164, d3)}
+      ${dot(355, 83, y1)}${dot(355, 153, y0)}
+      ${lbl(28, 60, `D0=${d0 ? 1 : 0}`, 'middle', wireColor(d0), 9.5)}${lbl(28, 96, `D1=${d1 ? 1 : 0}`, 'middle', wireColor(d1), 9.5)}
+      ${lbl(28, 132, `D2=${d2 ? 1 : 0}`, 'middle', wireColor(d2), 9.5)}${lbl(28, 168, `D3=${d3 ? 1 : 0}`, 'middle', wireColor(d3), 9.5)}
+      ${lbl(386, 87, `Y1=${y1 ? 1 : 0}`, 'middle', wireColor(y1), 10)}${lbl(386, 157, `Y0=${y0 ? 1 : 0}`, 'middle', wireColor(y0), 10)}
+      ${lbl(112, 69, 'unused', 'start', '#94a3b8', 8.5)}
+    </svg>`;
+  }
+
+  // 2:4 Decoder internal circuit (2 NOT + 4 AND gates)
+  if (comp === 'DECODER_2_4') {
+    const a = !!inputs.A;
+    const b = !!inputs.B;
+    const y0 = !!outputs.Y0;
+    const y1 = !!outputs.Y1;
+    const y2 = !!outputs.Y2;
+    const y3 = !!outputs.Y3;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+      ${bg}
+      ${lbl(210, 20, "2:4 DECODER CIRCUIT (2 NOT + 4 AND)", 'middle', '#7c1627', 12)}
+      ${wire(62, 42, 62, 186, a)}${wire(94, 62, 94, 186, !a)}
+      ${wire(126, 42, 126, 186, b)}${wire(158, 62, 158, 186, !b)}
+      <polygon points="72,48 72,64 88,56" fill="#fff" stroke="#7c1627" stroke-width="2"/><circle cx="91" cy="56" r="3" fill="#fff" stroke="#7c1627" stroke-width="1.8"/>
+      <polygon points="136,48 136,64 152,56" fill="#fff" stroke="#7c1627" stroke-width="2"/><circle cx="155" cy="56" r="3" fill="#fff" stroke="#7c1627" stroke-width="1.8"/>
+      ${wire(62, 56, 72, 56, a)}${wire(126, 56, 136, 56, b)}
+      ${[['Y0', 76, !a, !b, 94, 158, y0, "A'B'"], ['Y1', 112, !a, b, 94, 126, y1, "A'B"], ['Y2', 148, a, !b, 62, 158, y2, "AB'"], ['Y3', 184, a, b, 62, 126, y3, 'AB']].map(
+        ([name, cy, v1, v2, x1, x2, out, expr]) => {
+          const yC = cy as number;
+          return `${wire(x1 as number, yC - 6, 226, yC - 6, v1 as boolean)}${wire(x2 as number, yC + 6, 226, yC + 6, v2 as boolean)}
+          <path d="M 226 ${yC - 13} L 254 ${yC - 13} A 13 13 0 0 1 254 ${yC + 13} L 226 ${yC + 13} Z" fill="#fff" stroke="#7c1627" stroke-width="2.2"/>
+          <text x="244" y="${yC + 3}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#7c1627">${expr}</text>
+          ${wire(267, yC, 342, yC, out as boolean)}${dot(342, yC, out as boolean)}${lbl(376, yC + 4, `${name}=${out ? 1 : 0}`, 'middle', wireColor(out as boolean), 10)}`;
+        }
+      ).join('')}
+      ${lbl(62, 36, `A=${a ? 1 : 0}`, 'middle', wireColor(a), 9.5)}${lbl(94, 42, "A'", 'middle', wireColor(!a), 8.5)}
+      ${lbl(126, 36, `B=${b ? 1 : 0}`, 'middle', wireColor(b), 9.5)}${lbl(158, 42, "B'", 'middle', wireColor(!b), 8.5)}
+    </svg>`;
+  }
+
+  // 2:1 MUX internal circuit (NOT + 2 AND + 1 OR)
+  if (comp === 'MUX_2_1') {
+    const i0 = !!inputs.I0;
+    const i1 = !!inputs.I1;
+    const s = !!inputs.S;
+    const a0 = i0 && !s;
+    const a1 = i1 && s;
+    const y = !!outputs.Y;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+      ${bg}
+      ${lbl(210, 22, "2:1 MUX CIRCUIT (Y = S'·I0 + S·I1)", 'middle', '#7c1627', 12)}
+      ${wire(48, 62, 166, 62, i0)}${wire(48, 128, 166, 128, i1)}
+      ${wire(48, 174, 88, 174, s)}${wire(120, 174, 140, 174, !s)}${wire(140, 174, 140, 84, !s)}${wire(140, 84, 166, 84, !s)}
+      ${wire(72, 174, 72, 150, s)}${wire(72, 150, 166, 150, s)}
+      <polygon points="88,162 88,186 112,174" fill="#fff" stroke="#7c1627" stroke-width="2.5"/><circle cx="116" cy="174" r="4" fill="#fff" stroke="#7c1627" stroke-width="2"/>
+      <path d="M 166 50 L 198 50 A 23 23 0 0 1 198 96 L 166 96 Z" fill="#fff" stroke="#7c1627" stroke-width="2.8"/>
+      <path d="M 166 116 L 198 116 A 23 23 0 0 1 198 162 L 166 162 Z" fill="#fff" stroke="#7c1627" stroke-width="2.8"/>
+      ${lbl(190, 77, 'AND', 'middle', '#7c1627', 9.5)}${lbl(190, 143, 'AND', 'middle', '#7c1627', 9.5)}
+      ${wire(221, 73, 252, 73, a0)}${wire(252, 73, 252, 95, a0)}${wire(252, 95, 274, 95, a0)}
+      ${wire(221, 139, 252, 139, a1)}${wire(252, 139, 252, 117, a1)}${wire(252, 117, 274, 117, a1)}
+      <path d="M 268 82 Q 280 106 268 130 Q 318 128 338 106 Q 318 84 268 82 Z" fill="#fff" stroke="#0f766e" stroke-width="2.8"/>
+      ${lbl(298, 110, 'OR', 'middle', '#0f766e', 10)}
+      ${wire(338, 106, 366, 106, y)}${dot(366, 106, y)}
+      ${dot(48, 62, i0)}${dot(48, 128, i1)}${dot(48, 174, s)}
+      ${lbl(26, 66, `I0=${i0 ? 1 : 0}`, 'middle', wireColor(i0), 9.5)}${lbl(26, 132, `I1=${i1 ? 1 : 0}`, 'middle', wireColor(i1), 9.5)}
+      ${lbl(26, 178, `S=${s ? 1 : 0}`, 'middle', wireColor(s), 9.5)}${lbl(392, 110, `Y=${y ? 1 : 0}`, 'middle', wireColor(y), 10)}
+    </svg>`;
+  }
+
+  // 1:2 DEMUX internal circuit (NOT + 2 AND)
+  if (comp === 'DEMUX_1_2') {
+    const inp = !!inputs.I;
+    const s = !!inputs.S;
+    const y0 = !!outputs.Y0;
+    const y1 = !!outputs.Y1;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+      ${bg}
+      ${lbl(210, 22, "1:2 DEMUX CIRCUIT (Y0=S'·I, Y1=S·I)", 'middle', '#7c1627', 12)}
+      ${wire(52, 68, 200, 68, inp)}${wire(100, 68, 100, 140, inp)}${wire(100, 140, 200, 140, inp)}
+      ${wire(52, 162, 132, 162, s)}${wire(132, 162, 200, 162, s)}
+      ${wire(76, 162, 76, 94, s)}${wire(76, 94, 120, 94, s)}${wire(154, 94, 200, 94, !s)}
+      <polygon points="120,82 120,106 144,94" fill="#fff" stroke="#7c1627" stroke-width="2.5"/><circle cx="149" cy="94" r="4" fill="#fff" stroke="#7c1627" stroke-width="2"/>
+      <path d="M 200 56 L 238 56 A 25 25 0 0 1 238 106 L 200 106 Z" fill="#fff" stroke="#7c1627" stroke-width="3"/>
+      <path d="M 200 128 L 238 128 A 25 25 0 0 1 238 178 L 200 178 Z" fill="#fff" stroke="#7c1627" stroke-width="3"/>
+      ${lbl(226, 85, 'AND', 'middle', '#7c1627', 10)}${lbl(226, 157, 'AND', 'middle', '#7c1627', 10)}
+      ${wire(263, 81, 352, 81, y0)}${wire(263, 153, 352, 153, y1)}
+      ${dot(52, 68, inp)}${dot(52, 162, s)}${dot(352, 81, y0)}${dot(352, 153, y1)}
+      ${lbl(28, 72, `I=${inp ? 1 : 0}`, 'middle', wireColor(inp), 10)}${lbl(28, 166, `S=${s ? 1 : 0}`, 'middle', wireColor(s), 10)}
+      ${lbl(384, 85, `Y0=${y0 ? 1 : 0}`, 'middle', wireColor(y0), 10)}${lbl(384, 157, `Y1=${y1 ? 1 : 0}`, 'middle', wireColor(y1), 10)}
+    </svg>`;
+  }
+
+  // Generic Block / Clocked Flip-Flop Diagram (SR/JK/D/T FF & Custom Expression)
   const spec = LOGIC_COMPONENTS.find((c) => c.id === comp);
+  const isFF = Boolean(spec?.id.includes('FF'));
   const inNames = comp === 'CUSTOM' ? evaluateBooleanExpr(customExpr, {}).vars.slice(0, 4) : (spec?.inputs || ['A', 'B']);
   const outNames = comp === 'CUSTOM' ? ['Y'] : (spec?.outputs || ['Y']);
   const title = comp === 'CUSTOM' ? `Y = ${customExpr}` : (spec?.name || comp);
 
   const inLines = inNames
     .map((n, i) => {
-      const yy = 62 + ((i + 0.5) / Math.max(1, inNames.length)) * 108;
+      const yy = 66 + ((i + 0.5) / Math.max(1, inNames.length)) * 102;
       const val = inputs[n];
-      return `${wire(65, yy, 142, yy, n === 'CLK' ? true : val)}${dot(65, yy, n === 'CLK' ? true : val)}${lbl(35, yy + 4, n === 'CLK' ? 'CLK' : `${n}=${val ? 1 : 0}`, 'middle', n === 'CLK' ? '#d97706' : wireColor(val), 11)}`;
+      const clkTri = n === 'CLK' ? `<polygon points="142,${yy - 8} 156,${yy} 142,${yy + 8}" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>` : '';
+      return `${wire(65, yy, 142, yy, n === 'CLK' ? true : val)}${dot(65, yy, n === 'CLK' ? true : val)}${clkTri}${lbl(35, yy + 4, n === 'CLK' ? '↑CLK' : `${n}=${val ? 1 : 0}`, 'middle', n === 'CLK' ? '#d97706' : wireColor(val), 10.5)}`;
     })
     .join('');
 
   const outLines = outNames
     .map((n, i) => {
-      const yy = 62 + ((i + 0.5) / Math.max(1, outNames.length)) * 108;
+      const yy = 66 + ((i + 0.5) / Math.max(1, outNames.length)) * 102;
       const val = outputs[n];
       const disp = val === '?' ? '?' : val ? '1' : '0';
-      return `${wire(278, yy, 355, yy, val)}${dot(355, yy, val)}${lbl(386, yy + 4, `${n}=${disp}`, 'middle', wireColor(val), 11)}`;
+      const invBubble = n === "Q'" ? `<circle cx="283" cy="${yy}" r="5" fill="#fff" stroke="#7c1627" stroke-width="2"/>` : '';
+      return `${wire(n === "Q'" ? 288 : 278, yy, 355, yy, val)}${invBubble}${dot(355, yy, val)}${lbl(386, yy + 4, `${n}=${disp}`, 'middle', wireColor(val), 11)}`;
     })
     .join('');
 
@@ -679,8 +833,8 @@ export function buildCircuitSvg(
     <rect x="142" y="54" width="136" height="28" rx="8" fill="#fcf3f5"/>
     ${lbl(210, 72, spec?.category.toUpperCase() || 'LOGIC', 'middle', '#7c1627', 10)}
     ${lbl(210, 118, comp.replace(/_/g, ' '), 'middle', '#14213d', 14)}
-    ${lbl(210, 146, spec?.id.includes('FF') ? '↑ Edge Trigger' : 'Live Block', 'middle', '#64748b', 10)}
-    ${lbl(210, 196, (spec?.formula || customExpr).slice(0, 42), 'middle', '#334155', 10)}
+    ${lbl(210, 146, isFF ? '↑ Clock Edge FF' : 'Boolean Logic', 'middle', '#64748b', 10)}
+    ${lbl(210, 196, (spec?.formula || customExpr).slice(0, 44), 'middle', '#334155', 10)}
   </svg>`;
 }
 

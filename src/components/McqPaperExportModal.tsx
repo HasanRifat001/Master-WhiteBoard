@@ -8,7 +8,7 @@ const BN_MAP: Record<OptKey, string> = { A: 'ক', B: 'খ', C: 'গ', D: 'ঘ' 
 export interface ExportableMcqItem {
   question: string;
   options: Record<OptKey, string>;
-  correct: OptKey;
+  correct: OptKey | '';
 }
 
 interface McqPaperExportModalProps {
@@ -69,7 +69,7 @@ export const McqPaperExportModal: React.FC<McqPaperExportModalProps> = ({
     const answerCells = questions
       .map(
         (q, i) =>
-          `<div class="ans-cell"><span class="ans-num">${i + 1}.</span> <strong class="ans-key">${q.correct} (${BN_MAP[q.correct]})</strong></div>`
+          `<div class="ans-cell"><span class="ans-num">${i + 1}.</span> <strong class="ans-key">${q.correct ? `${q.correct} (${BN_MAP[q.correct]})` : '?'}</strong></div>`
       )
       .join('');
 

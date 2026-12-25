@@ -154,6 +154,13 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
 }) => {
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const liveRef = useRef<HTMLCanvasElement | null>(null);
+  const baseCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const liveCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const rectRef = useRef<DOMRect | null>(null);
+  const hasGlowRef = useRef(false);
+  const skipNextBaseRef = useRef<InkStroke[] | null>(null);
+  const pendingChangeRef = useRef<InkStroke[] | null>(null);
+  const changeRafRef = useRef<number | null>(null);
 
   const strokesRef = useRef<InkStroke[]>(strokes);
   const selectedIdsRef = useRef<string[]>(selectedIds);
@@ -200,22 +207,58 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
   selectedIdsRef.current = selectedIds;
   const pixelEraserRadius = Math.max(12, strokeSize * 4);
   const hasGlow = strokes.some((s) => s.glow);
+  hasGlowRef.current = hasGlow;
 
-  const getCtx = (cv: HTMLCanvasElement | null, lowLatency = false) => {
+  const getBaseCtx = () => {
+    const cv = baseRef.current;
     if (!cv) return null;
-    if (lowLatency) {
-      return (
-        cv.getContext('2d', { desynchronized: true, alpha: true }) ||
-        cv.getContext('2d')
-      );
+    if (!baseCtxRef.current || baseCtxRef.current.canvas !== cv) {
+      baseCtxRef.current = cv.getContext('2d');
     }
-    return cv.getContext('2d');
+    return baseCtxRef.current;
+  };
+
+  const getLiveCtx = () => {
+    const cv = liveRef.current;
+    if (!cv) return null;
+    if (!liveCtxRef.current || liveCtxRef.current.canvas !== cv) {
+      liveCtxRef.current =
+        cv.getContext('2d', { desynchronized: true, alpha: true }) ||
+        cv.getContext('2d');
+    }
+    return liveCtxRef.current;
+  };
+
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  const scheduleChange = (next: InkStroke[]) => {
+    strokesRef.current = next;
+    pendingChangeRef.current = next;
+    if (changeRafRef.current === null) {
+      changeRafRef.current = requestAnimationFrame(() => {
+        changeRafRef.current = null;
+        const payload = pendingChangeRef.current;
+        pendingChangeRef.current = null;
+        if (payload) onChangeRef.current(payload);
+      });
+    }
+  };
+
+  const flushChange = () => {
+    if (changeRafRef.current !== null) {
+      cancelAnimationFrame(changeRafRef.current);
+      changeRafRef.current = null;
+    }
+    const payload = pendingChangeRef.current;
+    pendingChangeRef.current = null;
+    if (payload) onChangeRef.current(payload);
   };
 
   const renderBase = useCallback(
     (nowTs?: number) => {
       const cv = baseRef.current;
-      const ctx = getCtx(cv, false);
+      const ctx = getBaseCtx();
       if (!cv || !ctx) return;
 
       const scaleX = cv.width / boardW;
@@ -243,7 +286,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
   const renderLive = useCallback(
     (nowTs?: number) => {
       const cv = liveRef.current;
-      const ctx = getCtx(cv, false);
+      const ctx = getLiveCtx();
       if (!cv || !ctx) return;
 
       const scaleX = cv.width / boardW;
@@ -426,10 +469,18 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
     [boardW, boardH, mode, eraserMode, pixelEraserRadius]
   );
 
+  const scheduleLive = useCallback(() => {
+    if (liveRafRef.current !== null) return;
+    liveRafRef.current = requestAnimationFrame((ts) => {
+      liveRafRef.current = null;
+      renderLive(ts);
+    });
+  }, [renderLive]);
+
   const ensureLoop = useCallback(() => {
     if (rafRef.current !== null) return;
     const tick = (ts: number) => {
-      const hasCommittedGlow = strokesRef.current.some((s) => s.glow);
+      const hasCommittedGlow = hasGlowRef.current;
       let hasLiveGlow = false;
       activeMapRef.current.forEach(({ stroke }) => {
         if (stroke.glow) hasLiveGlow = true;
@@ -449,8 +500,13 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
   }, [renderBase, renderLive]);
 
   useEffect(() => {
-    renderBase();
-    renderLive();
+    if (skipNextBaseRef.current === strokes) {
+      skipNextBaseRef.current = null;
+      renderLive();
+    } else {
+      renderBase();
+      renderLive();
+    }
     if (hasGlow) ensureLoop();
   }, [strokes, selectedId, selectedIds, mode, eraserMode, pixelEraserRadius, hasGlow, renderBase, renderLive, ensureLoop]);
 
@@ -461,16 +517,19 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
     const syncSize = () => {
       const rect = live.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
+      rectRef.current = rect;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = Math.round(rect.width * dpr);
       const h = Math.round(rect.height * dpr);
       if (base.width !== w || base.height !== h) {
         base.width = w;
         base.height = h;
+        baseCtxRef.current = null;
       }
       if (live.width !== w || live.height !== h) {
         live.width = w;
         live.height = h;
+        liveCtxRef.current = null;
       }
       renderBase();
       renderLive();
@@ -484,6 +543,8 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
   useEffect(() => {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (liveRafRef.current !== null) cancelAnimationFrame(liveRafRef.current);
+      if (changeRafRef.current !== null) cancelAnimationFrame(changeRafRef.current);
     };
   }, []);
 
@@ -505,7 +566,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
         onCommitHistory(current);
         erasingRef.current = true;
       }
-      onChange(next);
+      scheduleChange(next);
     }
   };
 
@@ -523,7 +584,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
         onCommitHistory(current);
         erasingRef.current = true;
       }
-      onChange(next);
+      scheduleChange(next);
     }
   };
 
@@ -543,12 +604,13 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
       // Ignore if pointer capture unsupported for synthetic pointer
     }
     const rect = e.currentTarget.getBoundingClientRect();
+    rectRef.current = rect;
     const pt = toBoardPointFromCoords(e.clientX, e.clientY, rect);
     const now = performance.now();
 
     if (mode === 'laser') {
       laserTrailRef.current.set(e.pointerId, [{ x: pt[0], y: pt[1], t: now }]);
-      renderLive(now);
+      scheduleLive();
       ensureLoop();
       return;
     }
@@ -774,12 +836,13 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
       lastPt: pt,
       lastT: now,
     });
-    renderLive(now);
+    scheduleLive();
     if (isGlow) ensureLoop();
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
+    const rect = rectRef.current || e.currentTarget.getBoundingClientRect();
+    if (!rectRef.current) rectRef.current = rect;
     const native = e.nativeEvent;
     const events =
       typeof native.getCoalescedEvents === 'function'
@@ -795,7 +858,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
           list.push({ x: p[0], y: p[1], t: now });
         }
         laserTrailRef.current.set(e.pointerId, list);
-        renderLive(now);
+        scheduleLive();
         ensureLoop();
       }
       return;
@@ -804,7 +867,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
     if (mode === 'eraser') {
       if (eraserMode === 'area' && eraseBoxRef.current?.pointerId === e.pointerId) {
         eraseBoxRef.current.end = toBoardPointFromCoords(e.clientX, e.clientY, rect);
-        renderLive(now);
+        scheduleLive();
       } else if (eraserMode === 'pixel') {
         const pt = toBoardPointFromCoords(e.clientX, e.clientY, rect);
         eraserCursorRef.current = pt;
@@ -813,7 +876,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
             erasePixelAt(toBoardPointFromCoords(ev.clientX, ev.clientY, rect));
           }
         }
-        renderLive(now);
+        scheduleLive();
       } else if (eraserMode === 'stroke' && (e.buttons > 0 || e.pointerType === 'touch')) {
         for (const ev of events) {
           eraseAt(toBoardPointFromCoords(ev.clientX, ev.clientY, rect));
@@ -831,13 +894,13 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
         onCommitHistory(strokesRef.current);
         drag.pushed = true;
       }
-      onChange(
+      scheduleChange(
         strokesRef.current.map((s) => {
           const orig = drag.origMap.get(s.id);
           return orig ? translateStroke(orig, dx, dy) : s;
         })
       );
-      renderLive(now);
+      scheduleLive();
       return;
     }
 
@@ -850,13 +913,13 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
           pts.push(pt);
         }
       }
-      renderLive(now);
+      scheduleLive();
       return;
     }
 
     if (mode === 'select' && selectBoxRef.current?.pointerId === e.pointerId) {
       selectBoxRef.current.end = toBoardPointFromCoords(e.clientX, e.clientY, rect);
-      renderLive(now);
+      scheduleLive();
       return;
     }
 
@@ -876,9 +939,9 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
           nextStroke = translateStroke(nextStroke, snap.dx, snap.dy);
         }
         snapGuideRef.current = { x: snap.guideX, y: snap.guideY };
-        renderLive(now);
+        scheduleLive();
       }
-      onChange(strokesRef.current.map((s) => (s.id === drag.id ? nextStroke : s)));
+      scheduleChange(strokesRef.current.map((s) => (s.id === drag.id ? nextStroke : s)));
       return;
     }
 
@@ -931,6 +994,8 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType === 'pen') activePenIdsRef.current.delete(e.pointerId);
+    rectRef.current = null;
+    flushChange();
     if (mode === 'eraser' && eraseBoxRef.current?.pointerId === e.pointerId) {
       const { start, end } = eraseBoxRef.current;
       eraseBoxRef.current = null;
@@ -986,8 +1051,20 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
         }
       }
       const prev = strokesRef.current;
+      const next = [...prev, finalized];
+      // Paint immediately onto base canvas to eliminate 1-frame commit blink
+      const baseCv = baseRef.current;
+      const baseCtx = getBaseCtx();
+      if (baseCv && baseCtx && !finalized.glow) {
+        const scaleX = baseCv.width / boardW;
+        const scaleY = baseCv.height / boardH;
+        baseCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+        drawStroke(baseCtx, finalized, boardW, boardH);
+        skipNextBaseRef.current = next;
+      }
+      strokesRef.current = next;
       onCommitHistory(prev);
-      onChange([...prev, finalized]);
+      onChange(next);
       renderLive();
     }
 
@@ -1077,13 +1154,22 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
     }
   };
 
+  const penDotCursor =
+    mode === 'pen' || mode === 'highlighter' || mode === 'glow' || mode === 'soft' || mode === 'brush'
+      ? `url("data:image/svg+xml,${encodeURIComponent(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4" fill="${color || '#7c1627'}" stroke="#ffffff" stroke-width="1.5"/></svg>`
+        )}") 6 6, pointer`
+      : mode === 'lasso'
+      ? `url("data:image/svg+xml,${encodeURIComponent(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="4.5" fill="none" stroke="#7c1627" stroke-width="1.8" stroke-dasharray="2.5 2"/></svg>`
+        )}") 7 7, crosshair`
+      : undefined;
+
   const cursorClass =
     mode === 'type' || mode === 'pan'
       ? 'pointer-events-none'
       : mode === 'select'
       ? 'cursor-default'
-      : mode === 'lasso'
-      ? 'cursor-crosshair'
       : mode === 'eraser'
       ? eraserMode === 'area'
         ? 'cursor-crosshair'
@@ -1092,7 +1178,9 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
         : 'cursor-cell'
       : mode === 'stamp'
       ? 'cursor-copy'
-      : 'cursor-crosshair';
+      : mode === 'shape'
+      ? 'cursor-crosshair'
+      : '';
 
   return (
     <div className={`pointer-events-none ${className}`}>
@@ -1107,6 +1195,7 @@ export const InkCanvas: React.FC<InkCanvasProps> = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerLeave}
+        style={penDotCursor ? { cursor: penDotCursor } : undefined}
         className={`${
           mode === 'type' || mode === 'pan' ? 'pointer-events-none' : 'pointer-events-auto'
         } absolute inset-0 h-full w-full touch-none select-none ${cursorClass}`}

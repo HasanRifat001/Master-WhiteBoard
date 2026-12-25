@@ -1333,18 +1333,76 @@ export const IctCodeLab: React.FC<IctCodeLabProps> = ({
             </div>
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="block">
-                <span className="mb-1 block text-[10px] font-bold uppercase text-[#7c1627] dark:text-[#f1a7b3]">
-                  HTML
-                </span>
+              <div className="block">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                  <span className="block text-[10px] font-bold uppercase text-[#7c1627] dark:text-[#f1a7b3]">
+                    HTML (Auto-Close)
+                  </span>
+                  {(() => {
+                    const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+                    const stack: string[] = [];
+                    const re = /<\/?([a-zA-Z][a-zA-Z0-9-]*)(?:\s[^>]*)?(\/?)>/g;
+                    let m: RegExpExecArray | null;
+                    while ((m = re.exec(htmlCode)) !== null) {
+                      const raw = m[0];
+                      const tag = m[1].toLowerCase();
+                      if (voidTags.has(tag) || m[2] === '/') continue;
+                      if (raw.startsWith('</')) {
+                        const idx = stack.lastIndexOf(tag);
+                        if (idx >= 0) stack.splice(idx, 1);
+                      } else {
+                        stack.push(tag);
+                      }
+                    }
+                    const nextClose = stack[stack.length - 1];
+                    if (!nextClose) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setHtmlCode((prev) => `${prev}</${nextClose}>`)}
+                        className="rounded bg-[#fcf3f5] px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[#7c1627] ring-1 ring-[#7c1627]/30 hover:bg-[#f6dbe0] dark:bg-[#3a1a20] dark:text-[#f1a7b3]"
+                        title={`Insert closing </${nextClose}> tag`}
+                      >
+                        + &lt;/{nextClose}&gt;
+                      </button>
+                    );
+                  })()}
+                </div>
                 <textarea
                   value={htmlCode}
-                  onChange={(e) => setHtmlCode(e.target.value)}
+                  onChange={(e) => {
+                    const el = e.target;
+                    const val = el.value;
+                    const pos = el.selectionStart ?? val.length;
+                    const prev = htmlCode;
+                    const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+                    if (val.length === prev.length + 1 && val[pos - 1] === '>') {
+                      const before = val.slice(0, pos);
+                      const openMatch = /<([a-zA-Z][a-zA-Z0-9-]*)(?:\s[^<>]*)?>$/.exec(before);
+                      if (openMatch && !before.endsWith('/>') && !before.endsWith('-->')) {
+                        const tag = openMatch[1].toLowerCase();
+                        if (!voidTags.has(tag)) {
+                          const closeStr = `</${tag}>`;
+                          const after = val.slice(pos);
+                          if (!after.toLowerCase().startsWith(closeStr)) {
+                            setHtmlCode(before + closeStr + after);
+                            requestAnimationFrame(() => {
+                              el.selectionStart = pos;
+                              el.selectionEnd = pos;
+                            });
+                            return;
+                          }
+                        }
+                      }
+                    }
+                    setHtmlCode(val);
+                  }}
                   rows={8}
                   spellCheck={false}
+                  placeholder="Type <div> — auto-adds </div>!"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 font-mono text-[11px] leading-4 text-amber-200 outline-none focus:border-[#c92a2a]"
                 />
-              </label>
+              </div>
               <label className="block">
                 <span className="mb-1 block text-[10px] font-bold uppercase text-sky-700 dark:text-sky-300">
                   CSS

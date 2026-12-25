@@ -50,7 +50,26 @@ interface CalculatorPanelProps {
   open: boolean;
   onClose: () => void;
   onInsertResult?: (text: string) => void;
+  onPlotExpr?: (expr: string) => void;
   t: Translations;
+}
+
+const CALC_HISTORY_KEY = 'mw_fx991ex_history_v1';
+
+function loadCalcHistory(): Array<{ expr: string; result: string }> {
+  try {
+    const raw = localStorage.getItem(CALC_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter((h) => h && typeof h.expr === 'string' && typeof h.result === 'string')
+        .slice(0, 30);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [];
 }
 
 const VARS = ['A', 'B', 'C', 'D', 'E', 'F', 'M', 'x', 'y'];
@@ -99,6 +118,7 @@ export const CalculatorPanel: React.FC<CalculatorPanelProps> = ({
   open,
   onClose,
   onInsertResult,
+  onPlotExpr,
   t,
 }) => {
   const [mode, setMode] = useState<CalcAppMode>('CALC');
@@ -122,11 +142,19 @@ export const CalculatorPanel: React.FC<CalculatorPanelProps> = ({
     Object.fromEntries(VARS.map((v) => [v, 0]))
   );
   const [hasM, setHasM] = useState(false);
-  const [history, setHistory] = useState<Array<{ expr: string; result: string }>>([]);
+  const [history, setHistory] = useState<Array<{ expr: string; result: string }>>(loadCalcHistory);
   const [histCursor, setHistCursor] = useState(-1);
   const [copiedRes, setCopiedRes] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [qrDecodeInput, setQrDecodeInput] = useState('');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CALC_HISTORY_KEY, JSON.stringify(history.slice(0, 30)));
+    } catch {
+      // ignore quota errors
+    }
+  }, [history]);
 
   // Calculus / Solver dialog inputs
   const [dlgExpr, setDlgExpr] = useState('x^2');
@@ -629,6 +657,30 @@ export const CalculatorPanel: React.FC<CalculatorPanelProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setDialog((d) => (d === 'HISTORY' ? null : 'HISTORY'))}
+            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold transition ${
+              dialog === 'HISTORY'
+                ? 'bg-sky-600 text-white'
+                : 'bg-slate-700 text-slate-200 hover:bg-slate-600'
+            }`}
+            title="Toggle Calculation History (Saved)"
+          >
+            Hist{history.length > 0 ? ` (${history.length})` : ''}
+          </button>
+          {onPlotExpr && /[xX]/.test(input) && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onPlotExpr(input.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-'))}
+              className="rounded-md bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-indigo-500"
+              title="Open this expression in Multi-Graph Plotter"
+            >
+              Plot
+            </button>
+          )}
           <button
             type="button"
             onPointerDown={(e) => e.stopPropagation()}

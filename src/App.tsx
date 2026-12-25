@@ -36,6 +36,7 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   GitBranch,
+  Globe,
   GraduationCap,
   GripVertical,
   Group,
@@ -75,6 +76,7 @@ import {
   Search,
   Settings,
   Shapes,
+  Share2,
   Sigma,
   SlidersHorizontal,
   Smartphone,
@@ -130,6 +132,7 @@ import {
   deleteItem,
   deletePageSnapshot,
   listPageSnapshots,
+  listPageSnapshotsAsync,
   loadAllData,
   saveItem,
   savePageSnapshot,
@@ -156,6 +159,7 @@ import { VoiceStudio } from './components/VoiceStudio';
 import { AiCheckResult, AiIssue } from './components/AiCheckModal';
 import { AiStudioModal } from './components/AiStudioModal';
 import { ImageSearchModal } from './components/ImageSearchModal';
+import { GoogleSearchModal } from './components/GoogleSearchModal';
 import { TableInsertModal } from './components/TableInsertModal';
 import { McqBoardModal } from './components/McqBoardModal';
 import { EmojiPickerModal } from './components/EmojiPickerModal';
@@ -182,6 +186,12 @@ import { ScreenRecorderButton } from './components/ScreenRecorderButton';
 import { BackupModal } from './components/BackupModal';
 import { TutorTrackerModal } from './components/TutorTrackerModal';
 import { loadLocalTutorData, type TutorBatch } from './lib/tutorStore';
+import { useAuth } from './contexts/AuthContext';
+import { useAutosaveSync } from './hooks/useAutosaveSync';
+import { useCollabRoom } from './hooks/useCollabRoom';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { SyncStatusPill } from './components/SyncStatusPill';
+import { BoardShareModal } from './components/BoardShareModal';
 import { evaluateMath } from './lib/mathEval';
 import {
   drawAllStrokes,
@@ -213,6 +223,7 @@ const SHAPE_OPTIONS: Array<{ id: ShapeKind; label: string }> = [
   { id: 'rtri', label: 'Right Triangle' },
   { id: 'para', label: 'Parallelogram' },
   { id: 'trap', label: 'Trapezoid' },
+  { id: 'star', label: 'Star (⭐)' },
   { id: 'axes', label: '2D Axes' },
 ];
 
@@ -482,9 +493,76 @@ export default function App() {
   const [fsBarPos, setFsBarPos] = useState<{ x: number; y: number } | null>(null);
   const fsDragRef = useRef<{ dx: number; dy: number } | null>(null);
 
-  // Undo / Redo stacks
+  // Undo / Redo stacks (ref-backed to prevent stale closures & side effects in updaters)
   const [undoStack, setUndoStack] = useState<HistoryEntry[]>([]);
   const [redoStack, setRedoStack] = useState<HistoryEntry[]>([]);
+  const undoStackRef = useRef<HistoryEntry[]>([]);
+  const redoStackRef = useRef<HistoryEntry[]>([]);
+  const itemsRef = useRef<LessonItem[]>(items);
+  itemsRef.current = items;
+  const pdfInkRef = useRef<Record<string, Record<number, InkStroke[]>>>(pdfInk);
+  pdfInkRef.current = pdfInk;
+
+  // Cloud auth, offline-first autosave sync, and live WebSocket collaboration
+  const { user, signingIn, signInWithGoogle } = useAuth();
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const { syncState, schedulePageSync, schedulePageDelete, flushQueue } = useAutosaveSync(
+    user?.uid ?? null,
+    Boolean(user?.emailVerified)
+  );
+  const collab = useCollabRoom({
+    userName: user?.displayName || settings.brand.name || 'Teacher',
+    onRemoteStrokeCreate: (pageId, stroke) => {
+      setItems((prev) =>
+        prev.map((it) => {
+          if (it.id !== pageId || it.type !== 'note') return it;
+          const ink = it.ink || [];
+          if (ink.some((s) => s.id === stroke.id)) return it;
+          const nextItem = { ...it, ink: [...ink, stroke], updatedAt: Date.now() };
+          saveItem(nextItem);
+          return nextItem;
+        })
+      );
+    },
+    onRemoteStrokeUpdate: (pageId, stroke) => {
+      setItems((prev) =>
+        prev.map((it) => {
+          if (it.id !== pageId || it.type !== 'note') return it;
+          const nextItem = {
+            ...it,
+            ink: (it.ink || []).map((s) => (s.id === stroke.id ? stroke : s)),
+            updatedAt: Date.now(),
+          };
+          saveItem(nextItem);
+          return nextItem;
+        })
+      );
+    },
+    onRemoteStrokeDelete: (pageId, strokeId) => {
+      setItems((prev) =>
+        prev.map((it) => {
+          if (it.id !== pageId || it.type !== 'note') return it;
+          const nextItem = {
+            ...it,
+            ink: (it.ink || []).filter((s) => s.id !== strokeId),
+            updatedAt: Date.now(),
+          };
+          saveItem(nextItem);
+          return nextItem;
+        })
+      );
+    },
+    onRemotePageClear: (pageId) => {
+      setItems((prev) =>
+        prev.map((it) => {
+          if (it.id !== pageId || it.type !== 'note') return it;
+          const nextItem = { ...it, ink: [], updatedAt: Date.now() };
+          saveItem(nextItem);
+          return nextItem;
+        })
+      );
+    },
+  });
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bgImageInputRef = useRef<HTMLInputElement | null>(null);
@@ -579,10 +657,15 @@ export default function App() {
   }, []);
 
   const updateItem = useCallback((updated: LessonItem) => {
+    const prev = itemsRef.current.find((it) => it.id === updated.id);
     const stamped = { ...updated, updatedAt: Date.now() };
-    setItems((prev) => prev.map((it) => (it.id === stamped.id ? stamped : it)));
+    setItems((list) => list.map((it) => (it.id === stamped.id ? stamped : it)));
     saveItem(stamped);
-  }, []);
+    schedulePageSync(stamped);
+    if (prev && stamped.type === 'note' && prev.ink !== stamped.ink) {
+      collab.emitStrokeDiff(stamped.id, prev.ink || [], stamped.ink || []);
+    }
+  }, [schedulePageSync, collab.emitStrokeDiff]);
 
   const handleSelectSubject = (s: Subject) => {
     setSubject(s);
@@ -637,6 +720,9 @@ export default function App() {
     setSnapshots(listPageSnapshots(activeItem?.id));
     setHistoryTab(tab);
     setHistoryOpen(true);
+    void listPageSnapshotsAsync(activeItem?.id).then((list) => {
+      if (list.length > 0) setSnapshots(list);
+    });
   };
 
   const handleTakeSnapshot = () => {
@@ -904,7 +990,9 @@ export default function App() {
   };
 
   const handleDeleteItem = (id: string) => {
+    const doomed = itemsRef.current.find((it) => it.id === id);
     deleteItem(id);
+    if (doomed) schedulePageDelete(doomed);
     setItems((prev) => {
       const next = prev.filter((it) => it.id !== id);
       if (activeId === id) {
@@ -947,13 +1035,19 @@ export default function App() {
   };
 
   const commitNoteHistory = useCallback((itemId: string, prev: InkStroke[]) => {
-    setUndoStack((s) => [...s.slice(-49), { kind: 'note', itemId, prev }]);
+    const nextUndo = [...undoStackRef.current.slice(-49), { kind: 'note' as const, itemId, prev }];
+    undoStackRef.current = nextUndo;
+    redoStackRef.current = [];
+    setUndoStack(nextUndo);
     setRedoStack([]);
   }, []);
 
   const commitPdfHistory = useCallback(
     (itemId: string, pageNum: number, prev: InkStroke[]) => {
-      setUndoStack((s) => [...s.slice(-49), { kind: 'pdf', itemId, pageNum, prev }]);
+      const nextUndo = [...undoStackRef.current.slice(-49), { kind: 'pdf' as const, itemId, pageNum, prev }];
+      undoStackRef.current = nextUndo;
+      redoStackRef.current = [];
+      setUndoStack(nextUndo);
       setRedoStack([]);
     },
     []
@@ -961,58 +1055,63 @@ export default function App() {
 
   const updatePdfPageInk = useCallback(
     (itemId: string, pageNum: number, strokes: InkStroke[]) => {
-      setPdfInk((prev) => {
-        const nextItem = { ...(prev[itemId] || {}), [pageNum]: strokes };
-        savePdfInk(itemId, nextItem);
-        return { ...prev, [itemId]: nextItem };
-      });
+      const nextItem = { ...(pdfInkRef.current[itemId] || {}), [pageNum]: strokes };
+      pdfInkRef.current = { ...pdfInkRef.current, [itemId]: nextItem };
+      setPdfInk((prev) => ({ ...prev, [itemId]: { ...(prev[itemId] || {}), [pageNum]: strokes } }));
+      savePdfInk(itemId, nextItem);
     },
     []
   );
 
   const handleUndo = useCallback(() => {
-    setUndoStack((stack) => {
-      if (!stack.length) return stack;
-      const entry = stack[stack.length - 1];
-      if (entry.kind === 'note') {
-        const it = items.find((i) => i.id === entry.itemId);
-        if (it) {
-          setRedoStack((r) => [...r, { kind: 'note', itemId: it.id, prev: it.ink || [] }]);
-          updateItem({ ...it, ink: entry.prev });
-        }
-      } else if (entry.pageNum) {
-        const current = pdfInk[entry.itemId]?.[entry.pageNum] || [];
-        setRedoStack((r) => [
-          ...r,
-          { kind: 'pdf', itemId: entry.itemId, pageNum: entry.pageNum, prev: current },
-        ]);
-        updatePdfPageInk(entry.itemId, entry.pageNum, entry.prev);
+    const stack = undoStackRef.current;
+    if (!stack.length) return;
+    const entry = stack[stack.length - 1];
+    const nextUndo = stack.slice(0, -1);
+    undoStackRef.current = nextUndo;
+    setUndoStack(nextUndo);
+
+    if (entry.kind === 'note') {
+      const it = itemsRef.current.find((i) => i.id === entry.itemId);
+      if (it) {
+        const nextRedo = [...redoStackRef.current.slice(-49), { kind: 'note' as const, itemId: it.id, prev: it.ink || [] }];
+        redoStackRef.current = nextRedo;
+        setRedoStack(nextRedo);
+        updateItem({ ...it, ink: entry.prev });
       }
-      return stack.slice(0, -1);
-    });
-  }, [items, pdfInk, updateItem, updatePdfPageInk]);
+    } else if (entry.pageNum) {
+      const current = pdfInkRef.current[entry.itemId]?.[entry.pageNum] || [];
+      const nextRedo = [...redoStackRef.current.slice(-49), { kind: 'pdf' as const, itemId: entry.itemId, pageNum: entry.pageNum, prev: current }];
+      redoStackRef.current = nextRedo;
+      setRedoStack(nextRedo);
+      updatePdfPageInk(entry.itemId, entry.pageNum, entry.prev);
+    }
+  }, [updateItem, updatePdfPageInk]);
 
   const handleRedo = useCallback(() => {
-    setRedoStack((stack) => {
-      if (!stack.length) return stack;
-      const entry = stack[stack.length - 1];
-      if (entry.kind === 'note') {
-        const it = items.find((i) => i.id === entry.itemId);
-        if (it) {
-          setUndoStack((u) => [...u, { kind: 'note', itemId: it.id, prev: it.ink || [] }]);
-          updateItem({ ...it, ink: entry.prev });
-        }
-      } else if (entry.pageNum) {
-        const current = pdfInk[entry.itemId]?.[entry.pageNum] || [];
-        setUndoStack((u) => [
-          ...u,
-          { kind: 'pdf', itemId: entry.itemId, pageNum: entry.pageNum, prev: current },
-        ]);
-        updatePdfPageInk(entry.itemId, entry.pageNum, entry.prev);
+    const stack = redoStackRef.current;
+    if (!stack.length) return;
+    const entry = stack[stack.length - 1];
+    const nextRedo = stack.slice(0, -1);
+    redoStackRef.current = nextRedo;
+    setRedoStack(nextRedo);
+
+    if (entry.kind === 'note') {
+      const it = itemsRef.current.find((i) => i.id === entry.itemId);
+      if (it) {
+        const nextUndo = [...undoStackRef.current.slice(-49), { kind: 'note' as const, itemId: it.id, prev: it.ink || [] }];
+        undoStackRef.current = nextUndo;
+        setUndoStack(nextUndo);
+        updateItem({ ...it, ink: entry.prev });
       }
-      return stack.slice(0, -1);
-    });
-  }, [items, pdfInk, updateItem, updatePdfPageInk]);
+    } else if (entry.pageNum) {
+      const current = pdfInkRef.current[entry.itemId]?.[entry.pageNum] || [];
+      const nextUndo = [...undoStackRef.current.slice(-49), { kind: 'pdf' as const, itemId: entry.itemId, pageNum: entry.pageNum, prev: current }];
+      undoStackRef.current = nextUndo;
+      setUndoStack(nextUndo);
+      updatePdfPageInk(entry.itemId, entry.pageNum, entry.prev);
+    }
+  }, [updateItem, updatePdfPageInk]);
 
   const insertTextIntoActive = useCallback(
     (snippet: string) => {
@@ -1125,9 +1224,10 @@ export default function App() {
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   const handleDrawCompassCircle = useCallback(
-    (radiusPx: number, originX?: number, originY?: number, labelText?: string) => {
+    (radiusPx: number, originX?: number, originY?: number, labelText?: string, overrideColor?: string, showCenterDot = true) => {
       const r = Math.min(310, Math.max(18, Math.round(radiusPx)));
       const [cx, cy] = screenToBoardCoords(originX, originY);
+      const drawCol = overrideColor || color;
       const pad = 28;
       const sw = r * 2 + pad * 2;
       const sh = r * 2 + pad * 2;
@@ -1136,21 +1236,21 @@ export default function App() {
       const strokeW = Math.max(2, strokeSize);
       const labelW = labelText ? Math.max(70, Math.round(labelText.length * 10 + 18)) : 0;
       const radiusSvg = labelText
-        ? `<line x1="${lx}" y1="${ly}" x2="${lx + r}" y2="${ly}" stroke="#c92a2a" stroke-width="1.6" stroke-dasharray="5 4"/>
-           <rect x="${lx + r / 2 - labelW / 2}" y="${ly - 30}" width="${labelW}" height="24" rx="7" fill="#ffffff" fill-opacity="0.94" stroke="#7c1627" stroke-width="1.4"/>
-           <text x="${lx + r / 2}" y="${ly - 13}" text-anchor="middle" font-size="13" font-family="IBM Plex Mono, Plus Jakarta Sans, sans-serif" font-weight="700" fill="#7c1627">${escXml(labelText)}</text>`
+        ? `<line x1="${lx}" y1="${ly}" x2="${lx + r}" y2="${ly}" stroke="${drawCol}" stroke-width="1.6" stroke-dasharray="5 4"/>
+           <rect x="${lx + r / 2 - labelW / 2}" y="${ly - 30}" width="${labelW}" height="24" rx="7" fill="#ffffff" fill-opacity="0.94" stroke="${drawCol}" stroke-width="1.4"/>
+           <text x="${lx + r / 2}" y="${ly - 13}" text-anchor="middle" font-size="13" font-family="IBM Plex Mono, Plus Jakarta Sans, sans-serif" font-weight="700" fill="${drawCol}">${escXml(labelText)}</text>`
         : '';
 
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}">
-        <circle cx="${lx}" cy="${ly}" r="${r}" fill="none" stroke="${color}" stroke-width="${strokeW}"/>
+        <circle cx="${lx}" cy="${ly}" r="${r}" fill="none" stroke="${drawCol}" stroke-width="${strokeW}"/>
         ${radiusSvg}
-        <circle cx="${lx}" cy="${ly}" r="3.5" fill="#c92a2a"/>
+        ${showCenterDot ? `<circle cx="${lx}" cy="${ly}" r="3.5" fill="#c92a2a"/>` : ''}
       </svg>`;
 
       const stamp: InkStroke = {
         id: uid(),
         kind: 'stamp',
-        color,
+        color: drawCol,
         width: strokeW,
         points: [],
         src: svgToDataUrl(svg),
@@ -1172,6 +1272,7 @@ export default function App() {
     (payload: GeometryDrawPayload) => {
       const [cx, cy] = screenToBoardCoords(payload.originX, payload.originY);
       const strokeW = Math.max(2, strokeSize);
+      const drawCol = payload.color || color;
 
       if (payload.kind === 'line') {
         const len = Math.max(20, Math.round(payload.value || 304));
@@ -1194,21 +1295,21 @@ export default function App() {
           ? (() => {
               const nx = Math.sin(rad) * 24;
               const ny = -Math.cos(rad) * 24;
-              const lw = Math.max(60, Math.round(payload.labelText.length * 10 + 18));
-              return `<rect x="${ox + nx - lw / 2}" y="${oy + ny - 13}" width="${lw}" height="24" rx="7" fill="#ffffff" fill-opacity="0.94" stroke="${color}" stroke-width="1.4"/>
-                <text x="${ox + nx}" y="${oy + ny + 4}" text-anchor="middle" font-size="13" font-family="IBM Plex Mono, Plus Jakarta Sans, sans-serif" font-weight="700" fill="${color}">${escXml(payload.labelText)}</text>`;
+              const lw = Math.max(60, Math.round(payload.labelText.length * 9 + 18));
+              return `<rect x="${ox + nx - lw / 2}" y="${oy + ny - 13}" width="${lw}" height="24" rx="7" fill="#ffffff" fill-opacity="0.94" stroke="${drawCol}" stroke-width="1.4"/>
+                <text x="${ox + nx}" y="${oy + ny + 4}" text-anchor="middle" font-size="12" font-family="IBM Plex Mono, Plus Jakarta Sans, sans-serif" font-weight="700" fill="${drawCol}">${escXml(payload.labelText)}</text>`;
             })()
           : '';
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}">
-          <line x1="${ox + p1.x}" y1="${oy + p1.y}" x2="${ox + p2.x}" y2="${oy + p2.y}" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
-          <circle cx="${ox + p1.x}" cy="${oy + p1.y}" r="3.5" fill="${color}"/>
-          <circle cx="${ox + p2.x}" cy="${oy + p2.y}" r="3.5" fill="${color}"/>
+          <line x1="${ox + p1.x}" y1="${oy + p1.y}" x2="${ox + p2.x}" y2="${oy + p2.y}" stroke="${drawCol}" stroke-width="${strokeW}" stroke-linecap="round"/>
+          <circle cx="${ox + p1.x}" cy="${oy + p1.y}" r="3.5" fill="${drawCol}"/>
+          <circle cx="${ox + p2.x}" cy="${oy + p2.y}" r="3.5" fill="${drawCol}"/>
           ${labelSvg}
         </svg>`;
         const stamp: InkStroke = {
           id: uid(),
           kind: 'stamp',
-          color,
+          color: drawCol,
           width: strokeW,
           points: [],
           src: svgToDataUrl(svg),
@@ -1233,9 +1334,10 @@ export default function App() {
         const lx = (arcR + 30) * Math.cos(midRad);
         const ly = -(arcR + 30) * Math.sin(midRad);
 
-        // Compute tight bounding box around vertex (0,0), base arm, rotated arm, full arc & label
-        const ptsX = [0, arm, ax, -arcR, arcR, lx - 36, lx + 36];
-        const ptsY = [0, ay, -arcR, arcR, ly - 18, ly + 18];
+        const isArcOnly = Boolean(payload.arcOnly);
+        // Compute tight bounding box around vertex (0,0), base arm (unless arcOnly), rotated arm, full arc & label
+        const ptsX = isArcOnly ? [0, -arcR, arcR, lx - 36, lx + 36] : [0, arm, ax, -arcR, arcR, lx - 36, lx + 36];
+        const ptsY = isArcOnly ? [0, -arcR, arcR, ly - 18, ly + 18] : [0, ay, -arcR, arcR, ly - 18, ly + 18];
         if (deg >= 90 && deg < 360) ptsY.push(-arcR);
         if (deg >= 180) ptsX.push(-arcR);
         if (deg >= 270) ptsY.push(arcR);
@@ -1255,10 +1357,12 @@ export default function App() {
                 const arx = vx + arcR * Math.cos(rad);
                 const ary = vy - arcR * Math.sin(rad);
                 const large = deg > 180 ? 1 : 0;
-                return `<path d="M ${vx} ${vy} L ${vx + arcR} ${vy} A ${arcR} ${arcR} 0 ${large} 0 ${arx} ${ary} Z" fill="rgba(201,42,42,0.14)" stroke="none"/>
+                return isArcOnly
+                  ? `<path d="M ${vx + arcR} ${vy} A ${arcR} ${arcR} 0 ${large} 0 ${arx} ${ary}" fill="none" stroke="#c92a2a" stroke-width="2.8" stroke-linecap="round"/>`
+                  : `<path d="M ${vx} ${vy} L ${vx + arcR} ${vy} A ${arcR} ${arcR} 0 ${large} 0 ${arx} ${ary} Z" fill="rgba(201,42,42,0.14)" stroke="none"/>
                   <path d="M ${vx + arcR} ${vy} A ${arcR} ${arcR} 0 ${large} 0 ${arx} ${ary}" fill="none" stroke="#c92a2a" stroke-width="2.4"/>`;
               })()
-            : `<circle cx="${vx}" cy="${vy}" r="${arcR}" fill="rgba(201,42,42,0.12)" stroke="#c92a2a" stroke-width="2.4"/>`;
+            : `<circle cx="${vx}" cy="${vy}" r="${arcR}" fill="${isArcOnly ? 'none' : 'rgba(201,42,42,0.12)'}" stroke="#c92a2a" stroke-width="2.6"/>`;
 
         const labelSvg = payload.labelText
           ? (() => {
@@ -1268,11 +1372,15 @@ export default function App() {
             })()
           : '';
 
+        const armsSvg = isArcOnly
+          ? ''
+          : `<line x1="${vx}" y1="${vy}" x2="${vx + arm}" y2="${vy}" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
+          <line x1="${vx}" y1="${vy}" x2="${vx + ax}" y2="${vy + ay}" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>`;
+
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}">
           ${arcSvg}
-          <line x1="${vx}" y1="${vy}" x2="${vx + arm}" y2="${vy}" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
-          <line x1="${vx}" y1="${vy}" x2="${vx + ax}" y2="${vy + ay}" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>
-          <circle cx="${vx}" cy="${vy}" r="4.5" fill="#c92a2a"/>
+          ${armsSvg}
+          <circle cx="${vx}" cy="${vy}" r="${isArcOnly ? 3 : 4.5}" fill="#c92a2a"/>
           ${labelSvg}
         </svg>`;
 
@@ -1283,7 +1391,7 @@ export default function App() {
           width: strokeW,
           points: [],
           src: svgToDataUrl(svg),
-          label: `Angle ${deg}°`,
+          label: isArcOnly ? `Angle Arc ${deg}°` : `Angle ${deg}°`,
           // Place the vertex EXACTLY at the Protractor's crosshair center (cx, cy)!
           x: Math.round(Math.max(4, Math.min(BOARD_W - sw - 4, cx - vx))),
           y: Math.round(Math.max(4, Math.min(boardH - sh - 4, cy - vy))),
@@ -1293,7 +1401,11 @@ export default function App() {
         insertStrokesToActive([stamp]);
         setMode('select');
         setSelectedStrokeId(stamp.id);
-        notify(`Angle ${deg}° placed at vertex — drag anywhere to move!`);
+        notify(
+          isArcOnly
+            ? `Angle Arc ${deg}° placed — drag or rotate onto your 2 lines!`
+            : `Angle ${deg}° placed at vertex — drag anywhere to move!`
+        );
       } else if (payload.kind === 'tri30' || payload.kind === 'tri45') {
         const is45 = payload.kind === 'tri45';
         const wTri = 220;
@@ -1338,39 +1450,44 @@ export default function App() {
       } else if (payload.kind === 'arc') {
         const r = Math.min(310, Math.max(18, Math.round(payload.value || 114)));
         const span = Math.max(10, Math.min(360, Math.round(payload.arcDeg || 180)));
-        const spanRad = (span * Math.PI) / 180;
+        const startDeg = ((Math.round(payload.startAngleDeg || 0) % 360) + 360) % 360;
+        const startRad = (startDeg * Math.PI) / 180;
+        const endRad = ((startDeg + span) * Math.PI) / 180;
         const pad = 28;
         const sw = r * 2 + pad * 2;
         const sh = r * 2 + pad * 2;
         const ox = sw / 2;
         const oy = sh / 2;
-        const ex = ox + r * Math.cos(spanRad);
-        const ey = oy - r * Math.sin(spanRad);
+        const sx = ox + r * Math.cos(startRad);
+        const sy = oy - r * Math.sin(startRad);
+        const ex = ox + r * Math.cos(endRad);
+        const ey = oy - r * Math.sin(endRad);
         const large = span > 180 ? 1 : 0;
+        const showDot = payload.centerDot !== false;
         const arcPath =
           span >= 360
-            ? `<circle cx="${ox}" cy="${oy}" r="${r}" fill="none" stroke="${color}" stroke-width="${strokeW}"/>`
-            : `<path d="M ${ox + r} ${oy} A ${r} ${r} 0 ${large} 0 ${ex} ${ey}" fill="none" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"/>`;
+            ? `<circle cx="${ox}" cy="${oy}" r="${r}" fill="none" stroke="${drawCol}" stroke-width="${strokeW}"/>`
+            : `<path d="M ${sx} ${sy} A ${r} ${r} 0 ${large} 0 ${ex} ${ey}" fill="none" stroke="${drawCol}" stroke-width="${strokeW}" stroke-linecap="round"/>`;
         const labelSvg = payload.labelText
           ? (() => {
               const txt = `${payload.labelText} (${span}°)`;
-              const mid = spanRad / 2;
+              const mid = ((startDeg + span / 2) * Math.PI) / 180;
               const lx = ox + r * 0.55 * Math.cos(mid);
               const ly = oy - r * 0.55 * Math.sin(mid);
               const lw = Math.max(82, Math.round(txt.length * 9 + 18));
-              return `<rect x="${lx - lw / 2}" y="${ly - 12}" width="${lw}" height="24" rx="7" fill="#ffffff" fill-opacity="0.94" stroke="#7c1627" stroke-width="1.4"/>
-                <text x="${lx}" y="${ly + 5}" text-anchor="middle" font-size="12" font-family="IBM Plex Mono, Plus Jakarta Sans, sans-serif" font-weight="700" fill="#7c1627">${escXml(txt)}</text>`;
+              return `<rect x="${lx - lw / 2}" y="${ly - 12}" width="${lw}" height="24" rx="7" fill="#ffffff" fill-opacity="0.94" stroke="${drawCol}" stroke-width="1.4"/>
+                <text x="${lx}" y="${ly + 5}" text-anchor="middle" font-size="12" font-family="IBM Plex Mono, Plus Jakarta Sans, sans-serif" font-weight="700" fill="${drawCol}">${escXml(txt)}</text>`;
             })()
           : '';
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}">
           ${arcPath}
-          <circle cx="${ox}" cy="${oy}" r="3.5" fill="#c92a2a"/>
+          ${showDot ? `<circle cx="${ox}" cy="${oy}" r="3.5" fill="#c92a2a"/>` : ''}
           ${labelSvg}
         </svg>`;
         const stamp: InkStroke = {
           id: uid(),
           kind: 'stamp',
-          color,
+          color: drawCol,
           width: strokeW,
           points: [],
           src: svgToDataUrl(svg),
@@ -2130,9 +2247,8 @@ export default function App() {
     }
   };
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+  // Keyboard shortcuts (single mount listener via ref-backed hook)
+  useKeyboardShortcuts((e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -2215,9 +2331,6 @@ export default function App() {
       else if ((k === 'delete' || k === 'backspace') && selectedStrokeId) {
         modifySelectedStroke('delete');
       }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
   });
 
   // Global Ctrl+V direct image paste from screenshot / WhatsApp / Google / Snipping Tool
@@ -2597,6 +2710,35 @@ export default function App() {
                 <UserPlus className="h-3.5 w-3.5" />
               </button>
             </div>
+            <SyncStatusPill
+              syncState={syncState}
+              userEmail={user?.email ?? null}
+              signingIn={signingIn}
+              onSignIn={() => void signInWithGoogle()}
+              onRetry={() => void flushQueue()}
+            />
+            <button
+              type="button"
+              onClick={() => setLabPanel((p) => (p === 'google' ? null : 'google'))}
+              className={`flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition ${
+                labPanel === 'google'
+                  ? 'border-sky-600 bg-sky-600 text-white'
+                  : 'border-slate-200 text-sky-700 hover:border-sky-600 hover:bg-sky-50 dark:border-slate-700 dark:text-sky-300 dark:hover:bg-sky-950/40'
+              }`}
+              title="Search Google (Web Notes, Formulas & Diagrams — Offline Cached)"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Google</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 px-2 text-xs font-semibold text-slate-700 transition hover:border-[#7c1627] hover:text-[#7c1627] dark:border-slate-700 dark:text-slate-200"
+              title="Cloud Sync, Board Sharing & Live Collaboration"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Share</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -5898,6 +6040,7 @@ export default function App() {
                       ['rtri', '∟'],
                       ['para', '▱'],
                       ['trap', 'Trap'],
+                      ['star', '⭐'],
                     ] as Array<[ShapeKind, string]>
                   ).map(([sk, sl]) => (
                     <button
@@ -6732,6 +6875,15 @@ export default function App() {
           onClose={() => setLabPanel(null)}
         />
       )}
+      {labPanel === 'google' && (
+        <GoogleSearchModal
+          subject={subject}
+          onInsertText={insertTextIntoActive}
+          onInsertStamp={insertStampToActive}
+          onSelectImage={(url, title) => setPendingImage({ url, fileName: title })}
+          onClose={() => setLabPanel(null)}
+        />
+      )}
       {labPanel === 'table' && (
         <TableInsertModal
           onInsertStamp={insertStampToActive}
@@ -7245,6 +7397,10 @@ export default function App() {
         open={calcOpen}
         onClose={() => setCalcOpen(false)}
         onInsertResult={activeItem?.type === 'note' ? insertTextIntoActive : undefined}
+        onPlotExpr={(expr) => {
+          setAutoGraphExpr(expr);
+          setLabPanel('graph');
+        }}
         t={t}
       />
 
@@ -7537,6 +7693,25 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <BoardShareModal
+        open={shareModalOpen}
+        subject={subject}
+        items={items}
+        collabConnected={collab.connected}
+        collabParticipants={collab.participants}
+        collabRoomId={collab.roomId}
+        onStartCollab={(boardId) => {
+          collab.connect(boardId);
+          notify('Joined live collaboration room.');
+        }}
+        onStopCollab={() => {
+          collab.disconnect();
+          notify('Left live collaboration room.');
+        }}
+        onNotify={notify}
+        onClose={() => setShareModalOpen(false)}
+      />
 
       {toast && (
         <div className="no-print fixed bottom-5 left-5 z-50 rounded-lg border border-slate-200 bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-lg dark:border-slate-700 dark:bg-white dark:text-slate-900">

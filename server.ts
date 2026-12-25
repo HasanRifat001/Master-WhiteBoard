@@ -1,9 +1,11 @@
 import 'dotenv/config';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 
@@ -55,6 +57,7 @@ app.use(
     '/api/ai-extract-mcq-image',
     '/api/ai-transcribe-audio',
     '/api/ai-formula-search',
+    '/api/google-search',
   ],
   aiLimiter
 );
@@ -1525,7 +1528,7 @@ app.post('/api/ai-parse-mcq', async (req: Request, res: Response) => {
           C: q.optionC,
           D: q.optionD,
         },
-        correct: bnAnsMap[rawAns] || 'A',
+        correct: bnAnsMap[rawAns] || '',
       };
     });
     res.json({ questions });
@@ -1630,7 +1633,7 @@ app.post('/api/ai-extract-mcq-image', async (req: Request, res: Response) => {
             C: String(q.optionC || '—').trim(),
             D: String(q.optionD || '—').trim(),
           },
-          correct: bnAnsMap[rawAns] || 'A',
+          correct: bnAnsMap[rawAns] || '',
         };
       });
 
@@ -1745,9 +1748,24 @@ app.post('/api/ai-formula-search', async (req: Request, res: Response) => {
       }
     }
 
+    const cleanedLines = rawText
+      .replace(/\r/g, '')
+      .split('\n')
+      .map((l) => l.replace(/^\s*(?:[-*•>#]+\s*)/, '').replace(/\*\*/g, '').replace(/__/g, '').trim())
+      .filter(Boolean);
     const grab = (label: string) => {
-      const m = rawText.match(new RegExp(`^${label}:\\s*(.+)$`, 'im'));
-      return m ? m[1].trim() : '';
+      const re = new RegExp(`^${label}\\s*[:\\-–]\\s*(.*)$`, 'i');
+      for (let i = 0; i < cleanedLines.length; i++) {
+        const m = cleanedLines[i].match(re);
+        if (m) {
+          const inline = (m[1] || '').trim();
+          if (inline) return inline;
+          if (cleanedLines[i + 1] && !/^[A-Z]{3,12}\s*[:\-–]/i.test(cleanedLines[i + 1])) {
+            return cleanedLines[i + 1].trim();
+          }
+        }
+      }
+      return '';
     };
 
     const title = grab('TITLE') || query;
@@ -1761,9 +1779,13 @@ app.post('/api/ai-formula-search', async (req: Request, res: Response) => {
       : subject === 'Chemistry' || subject === 'Math'
       ? subject
       : 'Physics';
-    const formula = grab('FORMULA') || rawText.split('\n').find((l) => l.includes('='))?.trim() || rawText.slice(0, 140);
+    const formula =
+      grab('FORMULA') ||
+      cleanedLines.find((l) => l.includes('=') && !/^(TITLE|SUBJECT|VARIABLES|NOTE)\s*:/i.test(l)) ||
+      cleanedLines[0]?.slice(0, 160) ||
+      '';
     const variables = grab('VARIABLES');
-    const note = grab('NOTE');
+    const note = grab('NOTE') || (!grab('FORMULA') && cleanedLines.length > 1 ? cleanedLines.slice(1, 3).join(' · ') : '');
 
     res.json({
       title,
@@ -1776,6 +1798,96 @@ app.post('/api/ai-formula-search', async (req: Request, res: Response) => {
     });
   } catch (err) {
     handleGeminiError(err, res, 'Could not search Google for this formula right now.');
+  }
+});
+
+app.post('/api/google-search', async (req: Request, res: Response) => {
+  try {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 240) : '';
+    const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim().slice(0, 60) : '';
+    if (!query) {
+      res.status(400).json({ error: 'Please enter a topic or question to search.' });
+      return;
+    }
+
+    const ai = getAiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.',
+      });
+      return;
+    }
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      tools: [{ type: 'google_search' }],
+      system_instruction:
+        'You are a concise classroom research assistant for teachers and students. Use Google Search to verify facts, definitions, formulas, dates, and diagrams. Respond cleanly using ONLY these labeled lines (no markdown tables):\nTITLE: <short clear title>\nSUMMARY: <2-3 clear sentences ready to paste onto a whiteboard>\nPOINTS:\n- <bullet 1>\n- <bullet 2>\n- <bullet 3>',
+      input: `${subject ? `[Subject: ${subject}] ` : ''}Search and summarize clearly: "${query}". If written in Bangla or Banglish, answer clearly matching the user's language.`,
+      store: false,
+    });
+
+    const rawText = (interaction.output_text || '').trim();
+    const sources: Array<{ url: string; title: string }> = [];
+    const seenUrls = new Set<string>();
+    const steps = (interaction as unknown as {
+      steps?: Array<{
+        type?: string;
+        content?: Array<{
+          type?: string;
+          annotations?: Array<{ type?: string; url?: string; title?: string }>;
+        }>;
+      }>;
+    }).steps || [];
+    for (const step of steps) {
+      if (step.type !== 'model_output' || !Array.isArray(step.content)) continue;
+      for (const block of step.content) {
+        if (block.type !== 'text' || !Array.isArray(block.annotations)) continue;
+        for (const ann of block.annotations) {
+          if (
+            ann.type === 'url_citation' &&
+            typeof ann.url === 'string' &&
+            ann.url.startsWith('http') &&
+            !seenUrls.has(ann.url)
+          ) {
+            seenUrls.add(ann.url);
+            sources.push({
+              url: ann.url,
+              title: typeof ann.title === 'string' && ann.title.trim() ? ann.title.trim() : ann.url,
+            });
+          }
+        }
+      }
+    }
+
+    const lines = rawText
+      .replace(/\r/g, '')
+      .split('\n')
+      .map((l) => l.replace(/\*\*/g, '').replace(/__/g, '').trim())
+      .filter(Boolean);
+
+    const titleLine = lines.find((l) => /^TITLE\s*[:\-–]/i.test(l));
+    const summaryLine = lines.find((l) => /^SUMMARY\s*[:\-–]/i.test(l));
+    const bullets = lines
+      .filter((l) => /^[-*•]\s+/.test(l))
+      .map((l) => l.replace(/^[-*•]\s+/, '').trim())
+      .filter(Boolean)
+      .slice(0, 6);
+
+    const title = titleLine ? titleLine.replace(/^TITLE\s*[:\-–]\s*/i, '').trim() : query;
+    const summary = summaryLine
+      ? summaryLine.replace(/^SUMMARY\s*[:\-–]\s*/i, '').trim()
+      : lines.filter((l) => !/^(TITLE|SUMMARY|POINTS)\s*[:\-–]?$/i.test(l) && !/^[-*•]\s+/.test(l)).slice(0, 3).join(' ');
+
+    res.json({
+      query,
+      title: title || query,
+      answer: summary || rawText,
+      bullets,
+      sources: sources.slice(0, 6),
+    });
+  } catch (err) {
+    handleGeminiError(err, res, 'Could not complete Google search right now.');
   }
 });
 
@@ -2556,7 +2668,156 @@ async function start() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = http.createServer(app);
+
+  // Real-time Whiteboard Collaboration WebSocket Server (/ws/collab)
+  interface CollabRoom {
+    clients: Map<WebSocket, { clientId: string; name: string; color: string; role: string }>;
+    strokesByPage: Map<string, Map<string, Record<string, unknown>>>;
+    lastActive: number;
+  }
+  const MAX_ROOMS = 50;
+  const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
+  const collabRooms = new Map<string, CollabRoom>();
+
+  const pruneCollabRooms = () => {
+    const now = Date.now();
+    for (const [id, room] of collabRooms.entries()) {
+      if (room.clients.size === 0 && now - room.lastActive > ROOM_TTL_MS) {
+        collabRooms.delete(id);
+      }
+    }
+    if (collabRooms.size > MAX_ROOMS) {
+      const oldest = Array.from(collabRooms.entries()).sort((a, b) => a[1].lastActive - b[1].lastActive);
+      for (const [id, room] of oldest) {
+        if (collabRooms.size <= MAX_ROOMS) break;
+        if (room.clients.size === 0) collabRooms.delete(id);
+      }
+    }
+  };
+
+  const wss = new WebSocketServer({ server, path: '/ws/collab', maxPayload: 1024 * 1024 });
+  const broadcast = (room: CollabRoom, data: unknown, except?: WebSocket) => {
+    const raw = JSON.stringify(data);
+    for (const ws of room.clients.keys()) {
+      if (ws !== except && ws.readyState === WebSocket.OPEN) {
+        ws.send(raw);
+      }
+    }
+  };
+
+  wss.on('connection', (ws, req) => {
+    let roomId = 'default';
+    try {
+      const url = new URL(req.url || '/ws/collab', 'http://localhost');
+      const rawRoom = url.searchParams.get('room') || 'default';
+      roomId = rawRoom.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128) || 'default';
+    } catch {
+      roomId = 'default';
+    }
+    pruneCollabRooms();
+    let room = collabRooms.get(roomId);
+    if (!room) {
+      if (collabRooms.size >= MAX_ROOMS) {
+        ws.close(1013, 'Room limit reached');
+        return;
+      }
+      room = { clients: new Map(), strokesByPage: new Map(), lastActive: Date.now() };
+      collabRooms.set(roomId, room);
+    }
+    room.lastActive = Date.now();
+
+    ws.on('message', (rawBuf) => {
+      if (!room) return;
+      room.lastActive = Date.now();
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(rawBuf));
+      } catch {
+        return;
+      }
+      const type = String(msg.type || '');
+      if (type === 'user:join') {
+        const user = {
+          clientId: String(msg.clientId || '').slice(0, 64),
+          name: String(msg.name || 'Teacher').slice(0, 40),
+          color: String(msg.color || '#7c1627').slice(0, 20),
+          role: String(msg.role || 'editor').slice(0, 16),
+        };
+        if (!user.clientId) return;
+        room.clients.set(ws, user);
+        const strokesObj: Record<string, unknown[]> = {};
+        for (const [pageId, pageMap] of room.strokesByPage.entries()) {
+          strokesObj[pageId] = Array.from(pageMap.values());
+        }
+        ws.send(JSON.stringify({
+          type: 'room:state',
+          participants: Array.from(room.clients.values()),
+          strokesByPage: strokesObj,
+        }));
+        broadcast(room, { type: 'user:joined', user }, ws);
+      } else if (type === 'cursor:move') {
+        broadcast(room, {
+          type: 'cursor:moved',
+          clientId: String(msg.clientId || ''),
+          name: String(msg.name || ''),
+          color: String(msg.color || '#7c1627'),
+          pageId: String(msg.pageId || ''),
+          x: Number(msg.x) || 0,
+          y: Number(msg.y) || 0,
+        }, ws);
+      } else if (type === 'object:create' || type === 'object:update') {
+        const pageId = String(msg.pageId || '').slice(0, 128);
+        const stroke = msg.stroke as Record<string, unknown> | undefined;
+        const strokeId = stroke?.id ? String(stroke.id) : '';
+        if (!pageId || !stroke || !strokeId) return;
+        let pageMap = room.strokesByPage.get(pageId);
+        if (!pageMap) {
+          pageMap = new Map();
+          room.strokesByPage.set(pageId, pageMap);
+        }
+        if (pageMap.size < 2000 || pageMap.has(strokeId)) {
+          pageMap.set(strokeId, stroke);
+        }
+        broadcast(room, {
+          type: type === 'object:create' ? 'object:created' : 'object:updated',
+          pageId,
+          stroke,
+          actorId: String(msg.actorId || ''),
+        }, ws);
+      } else if (type === 'object:delete') {
+        const pageId = String(msg.pageId || '').slice(0, 128);
+        const strokeId = String(msg.strokeId || '').slice(0, 128);
+        room.strokesByPage.get(pageId)?.delete(strokeId);
+        broadcast(room, {
+          type: 'object:deleted',
+          pageId,
+          strokeId,
+          actorId: String(msg.actorId || ''),
+        }, ws);
+      } else if (type === 'page:clear') {
+        const pageId = String(msg.pageId || '').slice(0, 128);
+        room.strokesByPage.delete(pageId);
+        broadcast(room, {
+          type: 'page:cleared',
+          pageId,
+          actorId: String(msg.actorId || ''),
+        }, ws);
+      }
+    });
+
+    ws.on('close', () => {
+      if (!room) return;
+      const user = room.clients.get(ws);
+      room.clients.delete(ws);
+      room.lastActive = Date.now();
+      if (user) {
+        broadcast(room, { type: 'user:left', clientId: user.clientId });
+      }
+    });
+  });
+
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(`Master Whiteboard running on http://localhost:${PORT}`);
   });
 }

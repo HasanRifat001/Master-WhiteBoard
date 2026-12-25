@@ -1,52 +1,147 @@
 {
   "entities": {
-    "TutorBatch": {
-      "title": "TutorBatch",
-      "description": "A coaching batch/class group owned by an authenticated teacher.",
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated teacher profile (PII isolated to owner).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 140 },
+        "photoURL": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "object", "format": "date-time" },
+        "updatedAt": { "type": "object", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "createdAt", "updatedAt"]
+    },
+    "Board": {
+      "title": "Board",
+      "description": "User-owned digital teaching whiteboard notebook with sharing settings.",
       "type": "object",
       "properties": {
         "ownerId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the teacher who owns this batch."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80,
-          "description": "Display name of the batch (e.g., HSC 2026 Physics Morning)."
-        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
         "subject": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 40,
-          "description": "Subject taught in this batch."
+          "enum": ["Physics", "Chemistry", "Math", "English", "ICT"]
         },
-        "schedule": {
+        "shareMode": {
           "type": "string",
-          "maxLength": 120,
-          "description": "Class schedule text (e.g., Sat/Mon/Wed 4:00 PM)."
+          "enum": ["private", "link-view", "link-edit"]
         },
-        "defaultFee": {
-          "type": "number",
-          "description": "Default monthly tuition fee for students in this batch."
-        },
-        "active": {
-          "type": "boolean",
-          "description": "Whether this batch is currently active."
-        },
-        "createdAt": {
-          "type": "object",
-          "format": "date-time",
-          "description": "Server timestamp when created."
-        },
-        "updatedAt": {
-          "type": "object",
-          "format": "date-time",
-          "description": "Server timestamp when last updated."
-        }
+        "collaboratorEmails": { "type": "array", "description": "Bounded list of collaborator emails (max 20)." },
+        "pageCount": { "type": "number" },
+        "deletedAt": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "object", "format": "date-time" },
+        "updatedAt": { "type": "object", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "title", "subject", "shareMode", "collaboratorEmails",
+        "pageCount", "deletedAt", "updatedAtMs", "createdAt", "updatedAt"
+      ]
+    },
+    "BoardPage": {
+      "title": "BoardPage",
+      "description": "Single whiteboard page stored as a subcollection document with compact vector strokes and Storage asset refs.",
+      "type": "object",
+      "properties": {
+        "boardId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "order": { "type": "number" },
+        "type": { "type": "string", "enum": ["note", "pdf", "pptx", "img", "yt", "mindmap"] },
+        "subj": { "type": "string", "enum": ["Physics", "Chemistry", "Math", "English", "ICT"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tpl": { "type": "string", "maxLength": 20 },
+        "bgColor": { "type": "string", "maxLength": 180 },
+        "bgKind": { "type": "string", "enum": ["solid", "gradient", "image"] },
+        "bgImageStoragePath": { "type": "string", "maxLength": 300 },
+        "darkInkBg": { "type": "boolean" },
+        "text": { "type": "string", "maxLength": 200000 },
+        "strokes": { "type": "array", "description": "Bounded vector strokes array (max 400)." },
+        "assetPaths": { "type": "array", "description": "Bounded Storage paths array (max 40)." },
+        "audioStoragePath": { "type": "string", "maxLength": 300 },
+        "bookmarked": { "type": "boolean" },
+        "tags": { "type": "array", "description": "Bounded tags array (max 15)." },
+        "updatedAtMs": { "type": "number" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "object", "format": "date-time" },
+        "updatedAt": { "type": "object", "format": "date-time" }
+      },
+      "required": [
+        "boardId", "ownerId", "order", "type", "subj", "title", "tpl", "bgColor",
+        "bgKind", "bgImageStoragePath", "darkInkBg", "text", "strokes", "assetPaths",
+        "audioStoragePath", "bookmarked", "tags", "updatedAtMs", "updatedBy", "createdAt", "updatedAt"
+      ]
+    },
+    "BoardVersion": {
+      "title": "BoardVersion",
+      "description": "Point-in-time recovery snapshot for a board page.",
+      "type": "object",
+      "properties": {
+        "boardId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "pageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pageTitle": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "enum": ["Physics", "Chemistry", "Math", "English", "ICT"] },
+        "strokeCount": { "type": "number" },
+        "pageCount": { "type": "number" },
+        "textPreview": { "type": "string", "maxLength": 280 },
+        "storageSnapshotPath": { "type": "string", "maxLength": 300 },
+        "inlineStrokes": { "type": "array" },
+        "inlineText": { "type": "string", "maxLength": 50000 },
+        "bgColor": { "type": "string", "maxLength": 120 },
+        "darkInkBg": { "type": "boolean" },
+        "tpl": { "type": "string", "maxLength": 20 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "object", "format": "date-time" }
+      },
+      "required": [
+        "boardId", "ownerId", "label", "pageId", "pageTitle", "subject", "strokeCount",
+        "pageCount", "textPreview", "storageSnapshotPath", "inlineStrokes", "inlineText",
+        "bgColor", "darkInkBg", "tpl", "createdBy", "createdAtMs", "createdAt"
+      ]
+    },
+    "BoardShare": {
+      "title": "BoardShare",
+      "description": "Collaborator invite controlling viewer/editor access to a board.",
+      "type": "object",
+      "properties": {
+        "boardId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "role": { "type": "string", "enum": ["viewer", "editor"] },
+        "revoked": { "type": "boolean" },
+        "createdAt": { "type": "object", "format": "date-time" },
+        "updatedAt": { "type": "object", "format": "date-time" }
+      },
+      "required": ["boardId", "ownerId", "email", "role", "revoked", "createdAt", "updatedAt"]
+    },
+    "TutorBatch": {
+      "title": "TutorBatch",
+      "description": "A coaching batch/class group owned by an authenticated teacher.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "schedule": { "type": "string", "maxLength": 120 },
+        "defaultFee": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "object", "format": "date-time" },
+        "updatedAt": { "type": "object", "format": "date-time" }
       },
       "required": ["ownerId", "name", "subject", "schedule", "defaultFee", "active", "createdAt", "updatedAt"]
     },
@@ -55,92 +150,23 @@
       "description": "Student profile containing parent WhatsApp/email PII, owned strictly by the teacher.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the teacher who owns this student record."
-        },
-        "batchId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "ID of the parent TutorBatch document."
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100,
-          "description": "Student full name."
-        },
-        "address": {
-          "type": "string",
-          "maxLength": 240,
-          "description": "Student home address."
-        },
-        "school": {
-          "type": "string",
-          "maxLength": 140,
-          "description": "School or college name."
-        },
-        "email": {
-          "type": "string",
-          "maxLength": 140,
-          "description": "Parent or student email address for absent/fee alerts."
-        },
-        "studentPhone": {
-          "type": "string",
-          "maxLength": 30,
-          "description": "Student personal phone number."
-        },
-        "parentPhone": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 30,
-          "description": "Parent WhatsApp number where all attendance, fee, and MCQ notices go."
-        },
-        "monthlyFee": {
-          "type": "number",
-          "description": "Monthly tuition fee for this student."
-        },
-        "joinedAt": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-          "description": "Join date in YYYY-MM-DD format."
-        },
-        "deletedAt": {
-          "type": "number",
-          "description": "Epoch ms when soft-deleted into 7-day trash; 0 means active."
-        },
-        "createdAt": {
-          "type": "object",
-          "format": "date-time",
-          "description": "Server timestamp when created."
-        },
-        "updatedAt": {
-          "type": "object",
-          "format": "date-time",
-          "description": "Server timestamp when last updated."
-        }
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "batchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 240 },
+        "school": { "type": "string", "maxLength": 140 },
+        "email": { "type": "string", "maxLength": 140 },
+        "studentPhone": { "type": "string", "maxLength": 30 },
+        "parentPhone": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "monthlyFee": { "type": "number" },
+        "joinedAt": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "deletedAt": { "type": "number" },
+        "createdAt": { "type": "object", "format": "date-time" },
+        "updatedAt": { "type": "object", "format": "date-time" }
       },
       "required": [
-        "ownerId",
-        "batchId",
-        "name",
-        "address",
-        "school",
-        "email",
-        "studentPhone",
-        "parentPhone",
-        "monthlyFee",
-        "joinedAt",
-        "deletedAt",
-        "createdAt",
-        "updatedAt"
+        "ownerId", "batchId", "name", "address", "school", "email",
+        "studentPhone", "parentPhone", "monthlyFee", "joinedAt", "deletedAt", "createdAt", "updatedAt"
       ]
     },
     "TutorSession": {
@@ -148,76 +174,21 @@
       "description": "An actual conducted class session for a batch on a specific date.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the teacher."
-        },
-        "batchId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "ID of the parent TutorBatch document."
-        },
-        "date": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-          "description": "Class date in YYYY-MM-DD format."
-        },
-        "held": {
-          "type": "boolean",
-          "description": "Whether class was actually conducted on this date."
-        },
-        "topic": {
-          "type": "string",
-          "maxLength": 200,
-          "description": "Optional topic taught."
-        },
-        "mcqRoomUrl": {
-          "type": "string",
-          "maxLength": 300,
-          "description": "Optional live MCQ link shared for this class."
-        },
-        "presentIds": {
-          "type": "array",
-          "description": "Bounded list of student IDs marked present (max 200)."
-        },
-        "absentIds": {
-          "type": "array",
-          "description": "Bounded list of student IDs marked absent (max 200)."
-        },
-        "notifiedAt": {
-          "type": "number",
-          "description": "Epoch ms when absent alerts were dispatched; 0 if not yet sent."
-        },
-        "createdAt": {
-          "type": "object",
-          "format": "date-time",
-          "description": "Server timestamp when created."
-        },
-        "updatedAt": {
-          "type": "object",
-          "format": "date-time",
-          "description": "Server timestamp when last updated."
-        }
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "batchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "held": { "type": "boolean" },
+        "topic": { "type": "string", "maxLength": 200 },
+        "mcqRoomUrl": { "type": "string", "maxLength": 300 },
+        "presentIds": { "type": "array" },
+        "absentIds": { "type": "array" },
+        "notifiedAt": { "type": "number" },
+        "createdAt": { "type": "object", "format": "date-time" },
+        "updatedAt": { "type": "object", "format": "date-time" }
       },
       "required": [
-        "ownerId",
-        "batchId",
-        "date",
-        "held",
-        "topic",
-        "mcqRoomUrl",
-        "presentIds",
-        "absentIds",
-        "notifiedAt",
-        "createdAt",
-        "updatedAt"
+        "ownerId", "batchId", "date", "held", "topic", "mcqRoomUrl",
+        "presentIds", "absentIds", "notifiedAt", "createdAt", "updatedAt"
       ]
     },
     "TutorPayment": {
@@ -225,90 +196,59 @@
       "description": "Monthly tuition fee payment record for a student.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the teacher."
-        },
-        "studentId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "ID of the parent TutorStudent document."
-        },
-        "month": {
-          "type": "string",
-          "minLength": 7,
-          "maxLength": 7,
-          "pattern": "^\\d{4}-\\d{2}$",
-          "description": "Billing month in YYYY-MM format."
-        },
-        "totalFee": {
-          "type": "number",
-          "description": "Total fee due for this month."
-        },
-        "paidAmount": {
-          "type": "number",
-          "description": "Amount paid so far for this month."
-        },
-        "paidDate": {
-          "type": "string",
-          "maxLength": 20,
-          "description": "Date payment was received (YYYY-MM-DD or empty)."
-        },
-        "note": {
-          "type": "string",
-          "maxLength": 200,
-          "description": "Optional payment note (e.g., bKash trx ID)."
-        },
-        "lastRemindedAt": {
-          "type": "number",
-          "description": "Epoch ms when fee reminder was last sent; 0 if never."
-        },
-        "createdAt": {
-          "type": "object",
-          "format": "date-time",
-          "description": "Server timestamp when created."
-        },
-        "updatedAt": {
-          "type": "object",
-          "format": "date-time",
-          "description": "Server timestamp when last updated."
-        }
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "month": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "totalFee": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "paidDate": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 200 },
+        "lastRemindedAt": { "type": "number" },
+        "createdAt": { "type": "object", "format": "date-time" },
+        "updatedAt": { "type": "object", "format": "date-time" }
       },
       "required": [
-        "ownerId",
-        "studentId",
-        "month",
-        "totalFee",
-        "paidAmount",
-        "paidDate",
-        "note",
-        "lastRemindedAt",
-        "createdAt",
-        "updatedAt"
+        "ownerId", "studentId", "month", "totalFee", "paidAmount",
+        "paidDate", "note", "lastRemindedAt", "createdAt", "updatedAt"
       ]
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private teacher profile isolated strictly to the owner."
+    },
+    "/boards/{boardId}": {
+      "schema": { "$ref": "#/entities/Board" },
+      "description": "User-specific whiteboard notebooks with owner and sharing permissions."
+    },
+    "/boards/{boardId}/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/BoardPage" },
+      "description": "Pages belonging to a whiteboard notebook, guarded by parent board Master Gate."
+    },
+    "/boards/{boardId}/versions/{versionId}": {
+      "schema": { "$ref": "#/entities/BoardVersion" },
+      "description": "Recovery snapshots belonging to a whiteboard notebook."
+    },
+    "/boards/{boardId}/shares/{shareId}": {
+      "schema": { "$ref": "#/entities/BoardShare" },
+      "description": "Collaborator viewer/editor share records."
+    },
     "/tutor_batches/{batchId}": {
       "schema": { "$ref": "#/entities/TutorBatch" },
       "description": "Coaching batches owned strictly by the authenticated teacher."
     },
     "/tutor_students/{studentId}": {
       "schema": { "$ref": "#/entities/TutorStudent" },
-      "description": "Student PII profiles owned strictly by the authenticated teacher, referencing an existing batch."
+      "description": "Student PII profiles owned strictly by the authenticated teacher."
     },
     "/tutor_sessions/{sessionId}": {
       "schema": { "$ref": "#/entities/TutorSession" },
-      "description": "Actual conducted class sessions and attendance lists owned strictly by the teacher."
+      "description": "Conducted class sessions and attendance lists owned strictly by the teacher."
     },
     "/tutor_payments/{paymentId}": {
       "schema": { "$ref": "#/entities/TutorPayment" },
-      "description": "Monthly fee payment records owned strictly by the teacher, referencing an existing student."
+      "description": "Monthly fee payment records owned strictly by the teacher."
     }
   }
 }

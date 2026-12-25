@@ -1,6 +1,7 @@
 import QRCode from 'qrcode';
 
 const CUSTOM_PUBLIC_ORIGIN_KEY = 'mw_custom_public_origin';
+export const DEFAULT_PUBLISHED_ORIGIN = 'https://master-whiteboard-1.onrender.com';
 
 function sanitizeOriginInput(raw: string): string {
   const trimmed = raw.trim();
@@ -48,7 +49,7 @@ export function getPreviewOrigin(): string {
  * Priority:
  *  1. If `mode === 'preview'`, return the exact current origin (so teacher can test on the SAME server container).
  *  2. If teacher saved a Custom Published URL in settings/modal, always prefer that permanent public URL.
- *  3. On AI Studio `ais-dev-` URLs, rewrite to `ais-pre-` (shared preview URL).
+ *  3. On AI Studio `ais-dev-` / `ais-pre-` preview URLs, use the live Render deployment URL.
  *  4. Otherwise (already on Published URL or localhost), return `window.location.origin`.
  */
 export function getPublicShareOrigin(mode: 'auto' | 'preview' = 'auto'): string {
@@ -57,8 +58,8 @@ export function getPublicShareOrigin(mode: 'auto' | 'preview' = 'auto'): string 
   if (mode === 'preview') return origin;
   const custom = getCustomPublicOrigin();
   if (custom) return custom;
-  if (origin.includes('://ais-dev-')) {
-    return origin.replace('://ais-dev-', '://ais-pre-');
+  if (origin.includes('://ais-dev-') || origin.includes('://ais-pre-')) {
+    return DEFAULT_PUBLISHED_ORIGIN;
   }
   return origin;
 }

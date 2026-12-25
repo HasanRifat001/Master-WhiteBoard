@@ -137,6 +137,19 @@ interface FormulaLibraryProps {
   onClose: () => void;
 }
 
+const SAVED_GOOGLE_FORMULAS_KEY = 'mw_saved_google_formulas_v1';
+
+function loadSavedGoogleFormulas(): WebFormulaResult[] {
+  try {
+    const raw = localStorage.getItem(SAVED_GOOGLE_FORMULAS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export const FormulaLibrary: React.FC<FormulaLibraryProps> = ({
   initialSubject,
   onInsertText,
@@ -151,13 +164,38 @@ export const FormulaLibrary: React.FC<FormulaLibraryProps> = ({
   const [webLoading, setWebLoading] = useState(false);
   const [webError, setWebError] = useState('');
   const [webResult, setWebResult] = useState<WebFormulaResult | null>(null);
+  const [savedWeb, setSavedWeb] = useState<WebFormulaResult[]>(() => loadSavedGoogleFormulas());
+
+  const saveWebFormula = (item: WebFormulaResult) => {
+    const next = [item, ...savedWeb.filter((f) => f.title.toLowerCase() !== item.title.toLowerCase())].slice(0, 25);
+    setSavedWeb(next);
+    try {
+      localStorage.setItem(SAVED_GOOGLE_FORMULAS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
 
   const runWebSearch = async (overrideQuery?: string) => {
     const q = (overrideQuery ?? query).trim();
     if (q.length < 2) return;
-    setWebLoading(true);
     setWebError('');
     setWebResult(null);
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const ql = q.toLowerCase();
+      const hit = savedWeb.find(
+        (f) => f.title.toLowerCase().includes(ql) || f.formula.toLowerCase().includes(ql)
+      );
+      if (hit) {
+        setWebResult(hit);
+        return;
+      }
+      setWebError('Offline mode: built-in & previously saved Google formulas work offline. Connect online for new Google searches.');
+      return;
+    }
+
+    setWebLoading(true);
     try {
       const res = await fetch('/api/ai-formula-search', {
         method: 'POST',
@@ -168,10 +206,20 @@ export const FormulaLibrary: React.FC<FormulaLibraryProps> = ({
       if (!res.ok) {
         setWebError(data?.error || 'Could not search Google right now.');
       } else {
-        setWebResult(data as WebFormulaResult);
+        const result = data as WebFormulaResult;
+        setWebResult(result);
+        saveWebFormula(result);
       }
     } catch {
-      setWebError('Network error while searching Google for this formula.');
+      const ql = q.toLowerCase();
+      const hit = savedWeb.find(
+        (f) => f.title.toLowerCase().includes(ql) || f.formula.toLowerCase().includes(ql)
+      );
+      if (hit) {
+        setWebResult(hit);
+      } else {
+        setWebError('Network error while searching Google. Built-in formulas remain available offline.');
+      }
     } finally {
       setWebLoading(false);
     }
@@ -235,9 +283,9 @@ export const FormulaLibrary: React.FC<FormulaLibraryProps> = ({
     const w = Math.max(400, Math.min(540, f.formula.length * 11 + 60));
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="114" viewBox="0 0 ${w} 114">
       <rect x="2" y="2" width="${w - 4}" height="110" rx="10" fill="#fcf3f5" stroke="#7c1627" stroke-width="2"/>
-      <text x="18" y="28" font-size="11.5" font-family="Plus Jakarta Sans,sans-serif" font-weight="700" fill="#7c1627">${safeTitle}</text>
-      <text x="18" y="64" font-size="${f.formula.length > 34 ? '15' : '18.5'}" font-family="IBM Plex Mono,monospace" font-weight="700" fill="#14213d">${safeFormula}</text>
-      <text x="18" y="94" font-size="11" font-family="Plus Jakarta Sans,sans-serif" fill="#475569">${safeNote}</text>
+      <text x="18" y="28" font-size="11.5" font-family="Plus Jakarta Sans,Noto Sans Bengali,sans-serif" font-weight="700" fill="#7c1627">${safeTitle}</text>
+      <text x="18" y="64" font-size="${f.formula.length > 34 ? '15' : '18.5'}" font-family="IBM Plex Mono,Noto Sans Bengali,monospace" font-weight="700" fill="#14213d">${safeFormula}</text>
+      <text x="18" y="94" font-size="11" font-family="Plus Jakarta Sans,Noto Sans Bengali,sans-serif" fill="#475569">${safeNote}</text>
     </svg>`;
     onInsertStamp(svgToDataUrl(svg), w, 114, f.title);
   };
@@ -305,13 +353,23 @@ export const FormulaLibrary: React.FC<FormulaLibraryProps> = ({
         <button
           type="button"
           disabled={webLoading || query.trim().length < 2}
-          onClick={() => runWebSearch()}
+          onClick={() => void runWebSearch()}
           className="flex shrink-0 items-center gap-1 rounded-lg bg-[#7c1627] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#61111e] disabled:opacity-40"
           title="Search Google for any formula not in the built-in list"
         >
           {webLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Globe className="h-3.5 w-3.5" />}
           <span>Google</span>
         </button>
+        <a
+          href={`https://www.google.com/search?q=${encodeURIComponent((query.trim() || tab) + ' formula')}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex shrink-0 items-center justify-center rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] text-sky-700 hover:border-sky-600 dark:border-slate-700 dark:text-sky-300"
+          title="Open Google.com search in new tab"
+          aria-label="Open Google.com formula search"
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+        </a>
       </div>
 
       {/* Chapter filter pills */}
@@ -343,8 +401,35 @@ export const FormulaLibrary: React.FC<FormulaLibraryProps> = ({
         )}
 
         {webError && (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-            {webError}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+            <span>{webError}</span>
+            <a
+              href={`https://www.google.com/search?q=${encodeURIComponent((query.trim() || tab) + ' formula')}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 font-bold underline"
+            >
+              Google
+            </a>
+          </div>
+        )}
+
+        {!webResult && savedWeb.length > 0 && chapter === 'All' && (
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-sky-200/70 bg-sky-50/50 px-2 py-1.5 text-[10px] dark:border-sky-900 dark:bg-sky-950/20">
+            <span className="font-bold text-sky-800 dark:text-sky-300">Saved Offline:</span>
+            {savedWeb
+              .filter((f) => !query.trim() || f.title.toLowerCase().includes(query.trim().toLowerCase()))
+              .slice(0, 6)
+              .map((f) => (
+                <button
+                  key={`saved-${f.title}`}
+                  type="button"
+                  onClick={() => setWebResult(f)}
+                  className="rounded border border-sky-200 bg-white px-1.5 py-0.5 font-medium text-sky-800 hover:border-sky-500 dark:border-sky-800 dark:bg-slate-900 dark:text-sky-200"
+                >
+                  {f.title}
+                </button>
+              ))}
           </div>
         )}
 

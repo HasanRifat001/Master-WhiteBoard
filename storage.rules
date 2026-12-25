@@ -1,0 +1,54 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny catch-all
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isVerifiedOwner(userId) {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId;
+    }
+
+    function isAllowedAssetType() {
+      return request.resource.contentType.matches('image/.*')
+        || request.resource.contentType.matches('audio/.*')
+        || request.resource.contentType == 'application/pdf'
+        || request.resource.contentType == 'application/json';
+    }
+
+    // User/board assets (images, backgrounds, audio memos) — max 10 MB per file
+    match /users/{userId}/boards/{boardId}/assets/{assetId} {
+      allow read: if request.auth != null && (
+        request.auth.uid == userId
+      );
+      allow create, update: if isVerifiedOwner(userId)
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && isAllowedAssetType();
+      allow delete: if isVerifiedOwner(userId);
+    }
+
+    // Large version snapshot payloads — max 15 MB JSON
+    match /users/{userId}/boards/{boardId}/versions/{versionId} {
+      allow read: if isVerifiedOwner(userId);
+      allow create, update: if isVerifiedOwner(userId)
+        && request.resource.size > 0
+        && request.resource.size <= 15 * 1024 * 1024
+        && request.resource.contentType == 'application/json';
+      allow delete: if isVerifiedOwner(userId);
+    }
+
+    // Optional PDF export snapshots — max 25 MB
+    match /users/{userId}/boards/{boardId}/exports/{exportId} {
+      allow read: if isVerifiedOwner(userId);
+      allow create, update: if isVerifiedOwner(userId)
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && request.resource.contentType == 'application/pdf';
+      allow delete: if isVerifiedOwner(userId);
+    }
+  }
+}

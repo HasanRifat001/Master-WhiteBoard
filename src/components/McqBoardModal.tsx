@@ -10,7 +10,6 @@ import {
 } from '../lib/shareUrl';
 import { buildWhatsAppUrl, loadLocalTutorData, normalizeBdPhone } from '../lib/tutorStore';
 import {
-  AlertTriangle,
   BarChart3,
   Check,
   CheckCheck,
@@ -28,7 +27,6 @@ import {
   KeyRound,
   ListChecks,
   MessageCircle,
-  Play,
   Printer,
   QrCode,
   RefreshCw,
@@ -50,7 +48,7 @@ interface McqBoardModalProps {
   onInsertStamp: (dataUrl: string, w: number, h: number, label: string) => void;
   onLiveRoomChange?: (url: string, question: string) => void;
   onShareToBatch?: (url: string, question: string) => void;
-  initialView?: 'edit' | 'bulk' | 'test' | 'present' | 'live';
+  initialView?: 'edit' | 'bulk' | 'test' | 'present' | 'qr' | 'live';
   onClose: () => void;
 }
 
@@ -101,7 +99,7 @@ interface LeaderboardEntry {
 interface QuizQuestionItem {
   question: string;
   options: Record<OptKey, string>;
-  correct: OptKey;
+  correct: OptKey | '';
 }
 
 interface McqLivePayload {
@@ -191,7 +189,7 @@ function parseBulkMcqs(raw: string): QuizQuestionItem[] {
     const lines = chunk.split('\n').map((l) => l.trim()).filter(Boolean);
     const qLines: string[] = [];
     const optMap: Partial<Record<OptKey, string>> = {};
-    let correct: OptKey = 'A';
+    let correct: OptKey | '' = '';
 
     for (const line of lines) {
       const ansMatch = /^(?:Ans(?:wer)?|উত্তর)\s*[:=\-]\s*([A-Da-dকখগঘ])/i.exec(line);
@@ -231,10 +229,12 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
   onInsertStamp,
   onLiveRoomChange,
   onShareToBatch,
-  initialView = 'edit',
+  initialView = 'bulk',
   onClose,
 }) => {
-  const [view, setView] = useState<'edit' | 'bulk' | 'test' | 'present' | 'live'>(initialView);
+  const [view, setView] = useState<'edit' | 'bulk' | 'test' | 'qr' | 'live'>(
+    initialView === 'edit' ? 'bulk' : initialView === 'present' ? 'qr' : initialView
+  );
   const [question, setQuestion] = useState('Which gate outputs 1 only when BOTH inputs are 1?');
   const [options, setOptions] = useState<Record<OptKey, string>>({
     A: 'OR Gate',
@@ -243,10 +243,7 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
     D: 'XOR Gate',
   });
   const [correct, setCorrect] = useState<OptKey>('B');
-  const [revealedCount, setRevealedCount] = useState(0);
   const [showAnswer, setShowAnswer] = useState(false);
-  const [votes, setVotes] = useState<Record<OptKey, number>>({ A: 0, B: 0, C: 0, D: 0 });
-  const [autoReveal, setAutoReveal] = useState(false);
 
   // Bulk / AI Quiz Builder state
   const [bulkText, setBulkText] = useState(
@@ -309,7 +306,7 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
           ? liveState.studentQuiz.map((q, i) => ({
               question: q.question,
               options: q.options,
-              correct: draftAnswerKey[i] || liveState.answerKey?.[i] || q.correct || 'A',
+              correct: draftAnswerKey[i] || liveState.answerKey?.[i] || q.correct || '',
             }))
           : [];
       if (questionsForBackup.length > 0) {
@@ -381,18 +378,6 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
     };
   }, [pollUrl]);
 
-  const totalVotes = votes.A + votes.B + votes.C + votes.D;
-
-  useEffect(() => {
-    if (view !== 'present' || !autoReveal) return;
-    if (revealedCount >= 4) {
-      setAutoReveal(false);
-      return;
-    }
-    const id = window.setTimeout(() => setRevealedCount((c) => Math.min(4, c + 1)), 650);
-    return () => window.clearTimeout(id);
-  }, [view, autoReveal, revealedCount]);
-
   // Connect SSE when Live QR room is active
   useEffect(() => {
     if (!roomCode) return;
@@ -430,20 +415,7 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
     }
   };
 
-  const startPresent = (stepByStep: boolean) => {
-    setShowAnswer(false);
-    setVotes({ A: 0, B: 0, C: 0, D: 0 });
-    setView('present');
-    if (stepByStep) {
-      setRevealedCount(0);
-      setAutoReveal(true);
-    } else {
-      setRevealedCount(4);
-      setAutoReveal(false);
-    }
-  };
-
-  const startOrPushLivePoll = async (resetVotes = false) => {
+  const startOrPushLivePoll = async (resetVotes = false, targetView: 'qr' | 'live' = 'qr') => {
     setPushing(true);
     setLiveError('');
     try {
@@ -463,10 +435,10 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
       setRoomCode(data.code);
       setLiveState(data);
       const url = `${activeShareOrigin}/?mcq=${data.code}`;
-      const qr = await buildScannableQr(url, 280);
+      const qr = await buildScannableQr(url, 320);
       setQrUrl(qr);
       onLiveRoomChange?.(url, data.question || question);
-      setView('live');
+      setView(targetView);
     } catch {
       setLiveError('Could not launch Live QR Poll. Check server connection.');
     } finally {
@@ -712,7 +684,7 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
       setLiveState(data);
       const initialKey: Record<number, OptKey> = {};
       list.forEach((q, idx) => {
-        initialKey[idx] = q.correct;
+        if (q.correct) initialKey[idx] = q.correct;
       });
       setDraftAnswerKey(initialKey);
       setQuizList(list);
@@ -722,10 +694,10 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
       setWaSentIds({});
       setLiveSubTab('leaderboard');
       const nextUrl = `${activeShareOrigin}/?mcq=${targetCode}`;
-      const qr = await buildScannableQr(nextUrl, 280);
+      const qr = await buildScannableQr(nextUrl, 320);
       setQrUrl(qr);
       onLiveRoomChange?.(nextUrl, data.question);
-      setView('live');
+      setView('qr');
     } catch {
       setBulkMsg('Could not launch Multi-Q QR Quiz. Check server connection.');
     } finally {
@@ -757,8 +729,8 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
   };
 
   const stampAnalysisChart = () => {
-    const counts = liveState ? liveState.counts : votes;
-    const total = liveState ? liveState.total : totalVotes;
+    const counts = liveState?.counts || { A: 0, B: 0, C: 0, D: 0 };
+    const total = liveState?.total || 0;
     const revealed = liveState ? liveState.revealed : showAnswer;
     const ans = (liveState?.correct || correct) as OptKey;
     const acc = total > 0 ? Math.round((counts[ans] / total) * 100) : 0;
@@ -879,17 +851,19 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
     return { studentPhone: st, parentPhone: pa };
   };
 
-  const activeAnswerKeyList: OptKey[] = useMemo(() => {
+  const activeAnswerKeyList: Array<OptKey | ''> = useMemo(() => {
     const total = liveState?.studentQuiz?.length || liveState?.quizTotal || 0;
-    const out: OptKey[] = [];
+    const out: Array<OptKey | ''> = [];
     for (let i = 0; i < total; i++) {
-      out.push(draftAnswerKey[i] || liveState?.answerKey?.[i] || liveState?.studentQuiz?.[i]?.correct || 'A');
+      out.push(draftAnswerKey[i] || liveState?.answerKey?.[i] || liveState?.studentQuiz?.[i]?.correct || '');
     }
     return out;
   }, [draftAnswerKey, liveState]);
 
   const buildAnswerKeySummaryText = () =>
-    activeAnswerKeyList.map((k, idx) => `${idx + 1}-${k}(${BN_MAP[k]})`).join(', ');
+    activeAnswerKeyList
+      .map((k, idx) => (k ? `${idx + 1}-${k}(${BN_MAP[k]})` : `${idx + 1}-?`))
+      .join(', ');
 
   const buildStudentResultWaMessage = (row: LeaderboardEntry) => {
     const right = row.right ?? row.score;
@@ -921,17 +895,22 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
   const buildGroupSummaryWaMessage = () => {
     const rows = liveState?.leaderboard || [];
     const title = liveState?.title || quizTitle || 'MCQ Test';
+    const roomNeg = liveState?.negativeMark || 0;
     const rankLines = rows
       .slice(0, 30)
       .map((r) => {
         const right = r.right ?? r.score;
         const wrong = r.wrong ?? Math.max(0, r.answered - right);
         const skip = r.skipped ?? Math.max(0, r.totalQuestions - r.answered);
-        return `${r.rank}. ${r.name} (${r.roll || '-'}) — ✅${right} ❌${wrong} ⏭${skip} (${right}/${r.totalQuestions})`;
+        const hasNeg = (r.negativeMark || roomNeg) > 0;
+        const net = r.netScore ?? right;
+        const negPart = hasNeg && (r.deducted || 0) > 0 ? ` [-${r.deducted}]` : '';
+        return `${r.rank}. ${r.name} (${r.roll || '-'}) — ✅${right} ❌${wrong} ⏭${skip}${negPart} → ${net}/${r.totalQuestions}`;
       })
       .join('\n');
     return [
       `📊 ${title} — ফলাফল ও Answer Key`,
+      roomNeg > 0 ? `➖ নেগেটিভ মার্কিং: -${roomNeg}/ভুল` : '',
       rankLines ? `\n${rankLines}` : '\n(এখনো কেউ উত্তর জমা দেয়নি)',
       activeAnswerKeyList.length ? `\n🔑 Answer Key:\n${buildAnswerKeySummaryText()}` : '',
     ]
@@ -953,13 +932,18 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
     const items: Array<{ studentId: string; name: string; parentPhone: string; subject: string; message: string; eventType: 'mcq_link' }> = [];
     for (const row of rows) {
       const phones = getStudentPhone(row);
+      const inlinePhone = (manualPhones[row.deviceId] || '').trim();
       const msg = buildStudentResultWaMessage(row);
       const targets: string[] = [];
-      if (waTargetRole === 'student' || waTargetRole === 'both') {
-        if (phones.studentPhone) targets.push(phones.studentPhone);
-      }
-      if (waTargetRole === 'parent' || waTargetRole === 'both') {
-        if (phones.parentPhone && phones.parentPhone !== phones.studentPhone) targets.push(phones.parentPhone);
+      if (inlinePhone) {
+        targets.push(inlinePhone);
+      } else {
+        if (waTargetRole === 'student' || waTargetRole === 'both') {
+          if (phones.studentPhone) targets.push(phones.studentPhone);
+        }
+        if (waTargetRole === 'parent' || waTargetRole === 'both') {
+          if (phones.parentPhone && phones.parentPhone !== phones.studentPhone) targets.push(phones.parentPhone);
+        }
       }
       for (const p of targets) {
         items.push({
@@ -1027,12 +1011,14 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
     const rows = liveState?.leaderboard || [];
     if (rows.length === 0) return;
     const csvEscape = (v: string) => `"${v.replace(/"/g, '""')}"`;
-    const header = 'Rank,Name,Student ID / Roll,Right,Wrong,Skipped,Score,Total Questions,Accuracy %\n';
+    const header = 'Rank,Name,Student ID / Roll,Right,Wrong,Skipped,Negative Deducted,Net Score,Total Questions,Accuracy %\n';
     const body = rows
       .map((r) => {
         const right = r.right ?? r.score;
         const wrong = r.wrong ?? Math.max(0, r.answered - right);
         const skip = r.skipped ?? Math.max(0, r.totalQuestions - r.answered);
+        const deducted = r.deducted ?? 0;
+        const net = r.netScore ?? right;
         return [
           r.rank,
           csvEscape(r.name),
@@ -1040,7 +1026,8 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
           right,
           wrong,
           skip,
-          right,
+          deducted,
+          net,
           r.totalQuestions,
           `${r.accuracyPct}%`,
         ].join(',');
@@ -1062,7 +1049,7 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
   return (
     <div
       className={`no-print fixed inset-3 z-[65] m-auto flex max-h-[92vh] flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl transition-all dark:border-slate-700 dark:bg-slate-900 ${
-        view === 'test' ? 'max-w-[980px]' : 'max-w-[780px]'
+        view === 'test' || view === 'live' ? 'max-w-[980px]' : 'max-w-[780px]'
       }`}
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -1073,13 +1060,6 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
           </h3>
         </div>
         <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-0.5 text-[11px] font-bold dark:bg-slate-800">
-          <button
-            type="button"
-            onClick={() => setView('edit')}
-            className={`rounded-lg px-2.5 py-1 ${view === 'edit' ? 'bg-white text-[#7c1627] shadow-sm dark:bg-slate-900 dark:text-[#f1a7b3]' : 'text-slate-600 dark:text-slate-300'}`}
-          >
-            Single Q
-          </button>
           <button
             type="button"
             onClick={() => setView('bulk')}
@@ -1098,18 +1078,19 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setView('present')}
-            className={`rounded-lg px-2.5 py-1 ${view === 'present' ? 'bg-white text-[#7c1627] shadow-sm dark:bg-slate-900 dark:text-[#f1a7b3]' : 'text-slate-600 dark:text-slate-300'}`}
+            onClick={() => (roomCode ? setView('qr') : startOrPushLivePoll(false, 'qr'))}
+            className={`flex items-center gap-1 rounded-lg px-2.5 py-1 ${view === 'qr' ? 'bg-[#7c1627] text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'}`}
           >
-            Present
+            <QrCode className="h-3.5 w-3.5" />
+            QR Scan
           </button>
           <button
             type="button"
-            onClick={() => (roomCode ? setView('live') : startOrPushLivePoll(false))}
-            className={`flex items-center gap-1 rounded-lg px-2.5 py-1 ${view === 'live' ? 'bg-[#7c1627] text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'}`}
+            onClick={() => (roomCode ? setView('live') : startOrPushLivePoll(false, 'live'))}
+            className={`flex items-center gap-1 rounded-lg px-2.5 py-1 ${view === 'live' ? 'bg-emerald-700 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'}`}
           >
-            <QrCode className="h-3.5 w-3.5" />
-            Live QR Poll
+            <Trophy className="h-3.5 w-3.5" />
+            Results &amp; WA
           </button>
         </div>
         <button
@@ -1177,27 +1158,12 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
           <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-3">
             <button
               type="button"
-              onClick={() => startOrPushLivePoll(Boolean(roomCode))}
+              onClick={() => startOrPushLivePoll(Boolean(roomCode), 'qr')}
               disabled={pushing}
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-[#7c1627] py-2.5 font-bold text-white shadow hover:bg-[#61111e] disabled:opacity-60"
+              className="col-span-3 flex items-center justify-center gap-1.5 rounded-lg bg-[#7c1627] py-2.5 font-bold text-white shadow hover:bg-[#61111e] disabled:opacity-60"
             >
               <QrCode className="h-4 w-4" />
-              {roomCode ? 'Push New Q to QR' : 'Launch Live QR Poll'}
-            </button>
-            <button
-              type="button"
-              onClick={() => startPresent(true)}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-[#7c1627]/40 bg-[#fcf3f5] py-2.5 font-semibold text-[#7c1627] hover:bg-[#f8e4e8] dark:bg-[#3a1a20] dark:text-[#f1c4cb]"
-            >
-              <Play className="h-3.5 w-3.5" />
-              Animate Options
-            </button>
-            <button
-              type="button"
-              onClick={() => startPresent(false)}
-              className="rounded-lg border border-slate-200 py-2.5 font-semibold text-slate-700 hover:border-[#7c1627] dark:border-slate-700 dark:text-slate-200"
-            >
-              Show All Options
+              {roomCode ? 'Push New Q to QR Scan' : 'Launch QR Scan'}
             </button>
           </div>
           <button
@@ -1261,8 +1227,15 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
 
           {quizList.length > 0 && (
             <div className="space-y-2 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
-              <div className="flex items-center justify-between text-[11px] font-bold text-[#7c1627] dark:text-[#f1a7b3]">
-                <span>Quiz Queue ({quizList.length} Questions)</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-[#7c1627] dark:text-[#f1a7b3]">
+                <span>
+                  Quiz Queue ({quizList.length} Questions)
+                  {quizList.some((q) => !q.correct) && (
+                    <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+                      {quizList.filter((q) => !q.correct).length} উত্তর বাকি — নিচে A/B/C/D ট্যাপ করুন
+                    </span>
+                  )}
+                </span>
                 <button
                   type="button"
                   onClick={() => setQuizList([])}
@@ -1274,19 +1247,56 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
               {quizList.map((q, idx) => (
                 <div
                   key={idx}
-                  className="rounded-lg border border-slate-100 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950"
+                  className={`rounded-lg border p-2.5 ${
+                    !q.correct
+                      ? 'border-amber-300 bg-amber-50/40 dark:border-amber-700/60 dark:bg-amber-950/20'
+                      : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950'
+                  }`}
                 >
-                  <div className="font-bold text-slate-900 dark:text-white">
-                    {idx + 1}. {q.question}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      {idx + 1}. {q.question}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+                      {(['A', 'B', 'C', 'D'] as OptKey[]).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() =>
+                            setQuizList((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, correct: k } : item))
+                            )
+                          }
+                          title={`Set correct answer: ${k} (${BN_MAP[k]})`}
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-extrabold transition ${
+                            q.correct === k
+                              ? 'bg-emerald-600 text-white shadow-xs'
+                              : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          {k}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="mt-1 grid grid-cols-2 gap-1 text-[10px] text-slate-600 dark:text-slate-300">
+                  <div className="mt-1.5 grid grid-cols-1 gap-1 text-[10.5px] sm:grid-cols-2">
                     {(['A', 'B', 'C', 'D'] as OptKey[]).map((k) => (
-                      <span
+                      <button
                         key={k}
-                        className={q.correct === k ? 'font-bold text-emerald-700 dark:text-emerald-400' : ''}
+                        type="button"
+                        onClick={() =>
+                          setQuizList((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, correct: k } : item))
+                          )
+                        }
+                        className={`rounded-md border px-2 py-1 text-left transition ${
+                          q.correct === k
+                            ? 'border-emerald-500 bg-emerald-50 font-bold text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-[#7c1627]/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                        }`}
                       >
-                        {k}) {q.options[k]} {q.correct === k ? '✓' : ''}
-                      </span>
+                        {k} ({BN_MAP[k]}) {q.options[k]} {q.correct === k ? '✓' : ''}
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -1312,109 +1322,257 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
         />
       )}
 
-      {view === 'present' && (
-        <div className="flex flex-1 flex-col gap-3">
-          <div className="rounded-xl border border-[#7c1627]/20 bg-[#fcf3f5] p-4 text-lg font-bold leading-snug text-[#14213d] dark:bg-[#2c1419] dark:text-white">
-            {question}
-          </div>
+      {view === 'qr' && (
+        <div className="thin-scroll flex flex-1 flex-col items-center justify-center gap-4 overflow-y-auto py-2 text-xs">
+          {liveError && (
+            <div className="w-full max-w-md rounded-lg bg-red-50 px-3 py-2 text-center font-semibold text-red-700">
+              {liveError}
+            </div>
+          )}
 
-          <div className="space-y-2.5">
-            {(['A', 'B', 'C', 'D'] as OptKey[]).map((k, idx) => {
-              const visible = idx < revealedCount;
-              const isRight = showAnswer && k === correct;
-              const pct = totalVotes > 0 ? Math.round((votes[k] / totalVotes) * 100) : 0;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => {
-                    if (!visible) return;
-                    setVotes((v) => ({ ...v, [k]: v[k] + 1 }));
+          {/* Dedicated 100% Spoiler-Free QR Scan Card */}
+          <div className="flex w-full max-w-lg flex-col items-center rounded-2xl border border-slate-200 bg-slate-50 px-6 py-5 shadow-sm dark:border-slate-700 dark:bg-slate-950">
+            <div className="flex w-full flex-wrap items-center justify-between gap-2 pb-3">
+              <div className="min-w-0">
+                <div className="truncate text-sm font-extrabold text-slate-900 dark:text-white">
+                  {liveState?.title || quizTitle || 'MCQ Test'}
+                </div>
+                <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  স্ক্যান পেজ — কোনো উত্তর দেখানো হয় না
+                </div>
+              </div>
+              <span className="rounded-full bg-[#7c1627]/10 px-2.5 py-1 font-mono text-[11px] font-extrabold text-[#7c1627] dark:bg-[#f1a7b3]/15 dark:text-[#f1a7b3]">
+                {liveState?.joinedCount ?? 0} জন জয়েন · {liveState?.submittedCount ?? 0} সাবমিট
+              </span>
+            </div>
+
+            {qrUrl ? (
+              <img
+                src={qrUrl}
+                alt="Scan to answer MCQ"
+                className="h-64 w-64 rounded-2xl border-2 border-slate-200 bg-white p-2.5 shadow-md"
+              />
+            ) : (
+              <div className="flex h-64 w-64 items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white text-slate-400">
+                Generating QR…
+              </div>
+            )}
+
+            <div className="mt-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              Room Code
+            </div>
+            <div className="font-mono text-2xl font-black tracking-[0.25em] text-[#7c1627] dark:text-[#f1a7b3]">
+              {roomCode || '------'}
+            </div>
+
+            {/* Minus Mark & Timer Quick Setup on QR Page */}
+            <div className="mt-3 flex w-full flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px] dark:border-slate-700 dark:bg-slate-900">
+              <div className="flex items-center gap-1">
+                <span className="font-bold text-slate-600 dark:text-slate-300">Minus Mark:</span>
+                <select
+                  value={liveState?.negativeMark ?? 0}
+                  onChange={(e) =>
+                    void sendLiveControl('setNegative', { negativeMark: Number(e.target.value) })
+                  }
+                  className="rounded-md border border-slate-300 bg-slate-50 px-1.5 py-1 font-mono font-bold outline-none focus:border-[#7c1627] dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value={0}>OFF (নেই)</option>
+                  <option value={0.25}>-0.25</option>
+                  <option value={0.5}>-0.50</option>
+                  <option value={1}>-1.00</option>
+                </select>
+              </div>
+              <div className="flex items-center gap-1 border-l border-slate-200 pl-2 dark:border-slate-700">
+                <Clock className="h-3.5 w-3.5 text-[#7c1627] dark:text-[#f1a7b3]" />
+                <select
+                  value={selectedTimerMin}
+                  onChange={(e) => {
+                    const m = Number(e.target.value);
+                    setSelectedTimerMin(m);
+                    void sendLiveControl('setTimer', { durationMinutes: m });
                   }}
-                  className={`relative block w-full overflow-hidden rounded-xl border-2 px-4 py-3 text-left transition-all duration-300 ${
-                    visible ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-2 opacity-0'
-                  } ${
-                    isRight
-                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40'
-                      : 'border-slate-200 bg-white hover:border-[#7c1627] dark:border-slate-700 dark:bg-slate-800'
+                  className="rounded-md border border-slate-300 bg-slate-50 px-1.5 py-1 font-mono font-bold outline-none focus:border-[#7c1627] dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {[5, 10, 15, 20, 30, 45, 60].map((m) => (
+                    <option key={m} value={m}>
+                      {m} min
+                    </option>
+                  ))}
+                </select>
+                {teacherLeftSec !== null ? (
+                  <>
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-mono font-extrabold ${
+                        teacherLeftSec <= 60 ? 'animate-pulse bg-red-600 text-white' : 'bg-amber-100 text-amber-900'
+                      }`}
+                    >
+                      {String(Math.floor(teacherLeftSec / 60)).padStart(2, '0')}:
+                      {String(teacherLeftSec % 60).padStart(2, '0')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void sendLiveControl('stopTimer')}
+                      className="rounded-md border border-slate-300 px-2 py-0.5 font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200"
+                    >
+                      Stop
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void sendLiveControl('startTimer', { durationMinutes: selectedTimerMin })
+                    }
+                    className="rounded-md bg-amber-600 px-2 py-0.5 font-bold text-white hover:bg-amber-700"
+                  >
+                    Start
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {isDevPreview && (
+              <div className="mt-2.5 grid w-full grid-cols-2 gap-1 rounded-lg bg-slate-200/70 p-0.5 text-[10px] font-bold dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setQrLinkMode('auto')}
+                  className={`rounded-md py-1 transition ${
+                    qrLinkMode === 'auto'
+                      ? 'bg-white text-[#7c1627] shadow-xs dark:bg-slate-900 dark:text-[#f1a7b3]'
+                      : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
-                  {totalVotes > 0 && (
-                    <div
-                      className={`pointer-events-none absolute inset-y-0 left-0 transition-all duration-300 ${
-                        isRight ? 'bg-emerald-500/20' : 'bg-[#7c1627]/10'
-                      }`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  )}
-                  <div className="relative flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-3">
-                      <span
-                        className={`flex h-8 w-8 items-center justify-center rounded-lg text-sm font-extrabold ${
-                          isRight ? 'bg-emerald-600 text-white' : 'bg-[#7c1627] text-white'
-                        }`}
-                      >
-                        {k}
-                      </span>
-                      <span className="text-base font-semibold text-slate-900 dark:text-white">
-                        {options[k] || '—'}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {totalVotes > 0 && (
-                        <span className="tabular-nums font-mono text-xs font-bold text-slate-600 dark:text-slate-300">
-                          {votes[k]} ({pct}%)
-                        </span>
-                      )}
-                      {isRight && <CheckCircle2 className="h-5 w-5 text-emerald-600" />}
-                    </div>
-                  </div>
+                  {customOriginSaved ? 'Published URL' : 'Shared Link'}
                 </button>
-              );
-            })}
-          </div>
+                <button
+                  type="button"
+                  onClick={() => setQrLinkMode('preview')}
+                  className={`rounded-md py-1 transition ${
+                    qrLinkMode === 'preview'
+                      ? 'bg-white text-[#7c1627] shadow-xs dark:bg-slate-900 dark:text-[#f1a7b3]'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                  title="Uses exact current preview server so same-account test phones join this room"
+                >
+                  Same Server
+                </button>
+              </div>
+            )}
 
-          <div className="mt-auto flex flex-wrap items-center gap-2 pt-2 text-xs">
-            <button
-              type="button"
-              onClick={() => setView('edit')}
-              className="rounded-lg border border-slate-200 px-3 py-2 font-medium dark:border-slate-700"
-            >
-              Edit MCQ
-            </button>
-            {revealedCount < 4 && (
+            <div className="mt-2.5 flex w-full flex-wrap gap-1.5">
               <button
                 type="button"
-                onClick={() => setRevealedCount((c) => Math.min(4, c + 1))}
-                className="rounded-lg border border-[#7c1627]/40 bg-[#fcf3f5] px-3 py-2 font-semibold text-[#7c1627]"
+                onClick={copyPollLink}
+                className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-bold hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
               >
-                Next Option ({revealedCount}/4)
+                {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? 'Copied!' : 'Copy Link'}
+              </button>
+              {pollUrl && (
+                <a
+                  href={pollUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  title="Test open student link in new tab"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Test Open
+                </a>
+              )}
+              {qrUrl && (
+                <button
+                  type="button"
+                  onClick={() => downloadDataUrl(qrUrl, `mcq-qr-${roomCode || 'room'}.png`)}
+                  className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  title="Download QR PNG"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  PNG
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => startOrPushLivePoll(true, 'qr')}
+                className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                title="Refresh / Push Current Question"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {onShareToBatch && roomCode && (
+              <button
+                type="button"
+                onClick={() => onShareToBatch(pollUrl, liveState?.question || question)}
+                className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-[11px] font-bold text-white hover:bg-emerald-700"
+              >
+                <Users className="h-3.5 w-3.5" />
+                Send QR Link to Batch (WA)
               </button>
             )}
+
             <button
               type="button"
-              onClick={() => setVotes({ A: 0, B: 0, C: 0, D: 0 })}
-              className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 dark:border-slate-700"
-              title="Reset votes"
+              onClick={() => setView('live')}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#7c1627] px-4 py-2.5 text-xs font-extrabold text-white shadow hover:bg-[#61111e]"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <Trophy className="h-4 w-4" />
+              সবার উত্তর ও WhatsApp দেখুন ({liveState?.submittedCount ?? 0}/{liveState?.joinedCount ?? 0}) →
             </button>
+
             <button
               type="button"
-              onClick={() => setShowAnswer((s) => !s)}
-              className="ml-auto flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800"
+              onClick={() => setShowUrlEditor((v) => !v)}
+              className="mt-2 flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 py-1 text-[10px] font-semibold text-slate-600 hover:border-[#7c1627] hover:text-[#7c1627] dark:border-slate-700 dark:text-slate-400"
             >
-              {showAnswer ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              {showAnswer ? 'Hide Answer' : 'Reveal Answer'}
+              <Globe className="h-3 w-3" />
+              {customOriginSaved ? 'Published URL বদলান' : 'Custom Published URL সেট করুন'}
             </button>
-            <button
-              type="button"
-              onClick={stampMcqCard}
-              className="rounded-lg bg-[#7c1627] px-3 py-2 font-semibold text-white"
-              title="Stamp onto board"
-            >
-              <Stamp className="h-3.5 w-3.5" />
-            </button>
+
+            {showUrlEditor && (
+              <div className="mt-1.5 w-full space-y-1 rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">
+                <input
+                  type="url"
+                  value={customOriginDraft}
+                  onChange={(e) => setCustomOriginDraft(e.target.value)}
+                  placeholder="https://master-whiteboard-1.onrender.com"
+                  className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 font-mono text-[10px] outline-none focus:border-[#7c1627] dark:border-slate-700 dark:bg-slate-950"
+                />
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={handleSaveCustomOrigin}
+                    className="flex-1 rounded bg-[#7c1627] py-1 text-[10px] font-bold text-white hover:bg-[#61111e]"
+                  >
+                    Save URL
+                  </button>
+                  {customOriginSaved && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomPublicOrigin('');
+                        setCustomOriginSaved('');
+                        setCustomOriginDraft('');
+                        setUrlSaveNote('রিসেট হয়েছে');
+                      }}
+                      className="rounded border border-slate-300 px-2 py-1 text-[10px] font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                {urlSaveNote && (
+                  <div className="text-center text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    {urlSaveNote}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-2 text-center text-[10px] leading-snug text-slate-500">
+              স্টুডেন্টরা QR স্ক্যান করে নাম ও রোল দিয়ে উত্তর দিবে। সবার সাবমিট শেষে উপরের বাটনে ক্লিক করে রেজাল্ট ও WhatsApp পাঠান।
+            </div>
           </div>
         </div>
       )}
@@ -1429,19 +1587,23 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
 
           {/* Crystal-Clear 3-Step Guide Strip (Bangla + English) */}
           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-800/70">
+            <button
+              type="button"
+              onClick={() => setView('qr')}
+              className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-left transition hover:border-[#7c1627] dark:border-slate-700 dark:bg-slate-800/70"
+            >
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#7c1627] text-[11px] font-extrabold text-white">
                 ১
               </span>
               <div className="min-w-0">
                 <div className="truncate text-[11px] font-extrabold text-slate-900 dark:text-white">
-                  QR / Link দিন
+                  ← QR Scan পেজ ({roomCode || '------'})
                 </div>
                 <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
                   {liveState?.joinedCount ?? 0} জন জয়েন করেছে
                 </div>
               </div>
-            </div>
+            </button>
             <button
               type="button"
               onClick={() => jumpToLiveTab('answerkey')}
@@ -1477,7 +1639,7 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
               </span>
               <div className="min-w-0">
                 <div className="truncate text-[11px] font-extrabold text-[#7c1627] dark:text-[#f1c4cb]">
-                  কে কয়টা ঠিক করেছে (Results)
+                  কে কয়টা ঠিক করেছে ও WhatsApp
                 </div>
                 <div className="truncate font-mono text-[10px] text-slate-600 dark:text-slate-300">
                   {liveState?.submittedCount ?? 0}/{liveState?.joinedCount ?? 0} সাবমিট · ঠিক/ভুল দেখুন
@@ -1486,169 +1648,8 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-[225px_1fr]">
-            {/* QR & Room Control Panel */}
-            <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-950">
-              {qrUrl ? (
-                <img
-                  src={qrUrl}
-                  alt="Scan to answer MCQ"
-                  className="h-44 w-44 rounded-lg border border-slate-200 bg-white p-1.5 shadow-sm"
-                />
-              ) : (
-                <div className="flex h-44 w-44 items-center justify-center text-slate-400">
-                  Generating QR…
-                </div>
-              )}
-              <div className="mt-2 font-mono text-sm font-extrabold tracking-widest text-[#7c1627] dark:text-[#f1a7b3]">
-                {roomCode || '------'}
-              </div>
-
-              {isDevPreview && (
-                <div className="mt-2 grid w-full grid-cols-2 gap-1 rounded-lg bg-slate-200/70 p-0.5 text-[10px] font-bold dark:bg-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setQrLinkMode('auto')}
-                    className={`rounded-md py-1 transition ${
-                      qrLinkMode === 'auto'
-                        ? 'bg-white text-[#7c1627] shadow-xs dark:bg-slate-900 dark:text-[#f1a7b3]'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {customOriginSaved ? 'Published' : 'Shared Link'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setQrLinkMode('preview')}
-                    className={`rounded-md py-1 transition ${
-                      qrLinkMode === 'preview'
-                        ? 'bg-white text-[#7c1627] shadow-xs dark:bg-slate-900 dark:text-[#f1a7b3]'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                    title="Uses exact current preview server so same-account test phones join this room"
-                  >
-                    Same Server
-                  </button>
-                </div>
-              )}
-
-              <div className="mt-2 flex w-full gap-1">
-                <button
-                  type="button"
-                  onClick={copyPollLink}
-                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-bold hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
-                >
-                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? 'Copied' : 'Copy Link'}
-                </button>
-                {pollUrl && (
-                  <a
-                    href={pollUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
-                    title="Test open student link in new tab"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                )}
-                {qrUrl && (
-                  <button
-                    type="button"
-                    onClick={() => downloadDataUrl(qrUrl, `mcq-qr-${roomCode || 'room'}.png`)}
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
-                    title="Download QR PNG"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => startOrPushLivePoll(true)}
-                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
-                  title="Update / Push Current Question"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              {onShareToBatch && roomCode && (
-                <button
-                  type="button"
-                  onClick={() => onShareToBatch(pollUrl, liveState?.question || question)}
-                  className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-lg bg-emerald-600 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
-                >
-                  <Users className="h-3.5 w-3.5" />
-                  Send QR Link to Batch (WA)
-                </button>
-              )}
-
-              {isDevPreview && !customOriginSaved && (
-                <div className="mt-2 w-full rounded-lg border border-amber-300 bg-amber-50 p-2 text-[10px] leading-snug text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/40 dark:text-amber-100">
-                  <div className="flex items-start gap-1">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-                    <div>
-                      <strong>Preview সতর্কতা:</strong> <code>ais-dev-</code> ও <code>ais-pre-</code> আলাদা সার্ভার! স্টুডেন্ট ফোনে কাজ করাতে চ্যাটের <strong>Publish</strong> বাটনে চাপ দিয়ে আসল লিংক থেকে রুম চালু করুন বা নিচে লিংক পেস্ট করুন।
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setShowUrlEditor((v) => !v)}
-                className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 py-1 text-[10px] font-semibold text-slate-600 hover:border-[#7c1627] hover:text-[#7c1627] dark:border-slate-700 dark:text-slate-400"
-              >
-                <Globe className="h-3 w-3" />
-                {customOriginSaved ? 'Published URL বদলান' : 'Custom Published URL সেট করুন'}
-              </button>
-
-              {showUrlEditor && (
-                <div className="mt-1.5 w-full space-y-1 rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">
-                  <input
-                    type="url"
-                    value={customOriginDraft}
-                    onChange={(e) => setCustomOriginDraft(e.target.value)}
-                    placeholder="https://your-app.run.app"
-                    className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 font-mono text-[10px] outline-none focus:border-[#7c1627] dark:border-slate-700 dark:bg-slate-950"
-                  />
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={handleSaveCustomOrigin}
-                      className="flex-1 rounded bg-[#7c1627] py-1 text-[10px] font-bold text-white hover:bg-[#61111e]"
-                    >
-                      Save URL
-                    </button>
-                    {customOriginSaved && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCustomPublicOrigin('');
-                          setCustomOriginSaved('');
-                          setCustomOriginDraft('');
-                          setUrlSaveNote('রিসেট হয়েছে');
-                        }}
-                        className="rounded border border-slate-300 px-2 py-1 text-[10px] font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300"
-                      >
-                        Reset
-                      </button>
-                    )}
-                  </div>
-                  {urlSaveNote && (
-                    <div className="text-center text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
-                      {urlSaveNote}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="mt-2 text-center text-[10px] leading-snug text-slate-500">
-                Students scan QR → enter Name &amp; Roll → tap A/B/C/D. Updates appear here instantly!
-              </div>
-            </div>
-
-            {/* Live Percentage Analysis */}
-            <div className="flex flex-col gap-2.5">
+          {/* Live Percentage Analysis (Full Width) */}
+          <div className="flex flex-col gap-2.5">
               <div className="rounded-xl border border-[#7c1627]/20 bg-[#fcf3f5] px-3.5 py-2.5 dark:bg-[#2c1419]">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-[#7c1627] dark:text-[#f1a7b3]">
                   <span className="flex items-center gap-1">
@@ -1980,7 +1981,6 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
                 </button>
               </div>
             </div>
-          </div>
 
           {waitingStudents.length > 0 && (
             <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
@@ -2097,10 +2097,12 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
                     );
                     if (!nextPending) return null;
                     const ph = getStudentPhone(nextPending);
+                    const inlinePhone = (manualPhones[nextPending.deviceId] || '').trim();
                     const targetPhone =
-                      waTargetRole === 'parent'
+                      inlinePhone ||
+                      (waTargetRole === 'parent'
                         ? ph.parentPhone || ph.studentPhone
-                        : ph.studentPhone || ph.parentPhone;
+                        : ph.studentPhone || ph.parentPhone);
                     return (
                       <button
                         type="button"
@@ -2203,7 +2205,7 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
                       ? liveState.studentQuiz
                       : [{ question: liveState?.question || question, options: liveState?.options || options, correct: liveState?.correct || correct }]
                     ).map((q, idx) => {
-                      const picked = draftAnswerKey[idx] || liveState?.answerKey?.[idx] || q.correct || 'A';
+                      const picked = draftAnswerKey[idx] || liveState?.answerKey?.[idx] || q.correct || '';
                       return (
                         <div
                           key={idx}
@@ -2405,7 +2407,7 @@ export const McqBoardModal: React.FC<McqBoardModalProps> = ({
               ? liveState.studentQuiz.map((q, i) => ({
                   question: q.question,
                   options: q.options,
-                  correct: (draftAnswerKey[i] || liveState.answerKey?.[i] || q.correct || 'A') as OptKey,
+                  correct: (draftAnswerKey[i] || liveState.answerKey?.[i] || q.correct || '') as OptKey | '',
                 }))
               : quizList.length > 0
               ? quizList

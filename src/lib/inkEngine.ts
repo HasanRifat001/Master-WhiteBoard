@@ -1,19 +1,30 @@
 import { InkPoint, InkStroke, ShapeKind, StampPreset } from '../types';
 
+const MAX_IMAGE_CACHE_SIZE = 80;
 const imageCache = new Map<string, HTMLImageElement>();
 
 function getCachedImage(src: string, onLoad?: () => void): HTMLImageElement | null {
   const existing = imageCache.get(src);
   if (existing) {
-    return existing.complete ? existing : null;
+    // Promote entry as most recently used
+    imageCache.delete(src);
+    imageCache.set(src, existing);
+    return existing.complete && existing.naturalWidth > 0 ? existing : null;
   }
   const img = new Image();
   img.onload = () => {
     if (onLoad) onLoad();
   };
+  img.onerror = () => {
+    imageCache.delete(src);
+  };
   img.src = src;
   imageCache.set(src, img);
-  return img.complete ? img : null;
+  if (imageCache.size > MAX_IMAGE_CACHE_SIZE) {
+    const oldestKey = imageCache.keys().next().value;
+    if (oldestKey !== undefined) imageCache.delete(oldestKey);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
 export function drawAxes(
@@ -340,6 +351,45 @@ export function drawStroke(
           ctx.restore();
           return;
         }
+        case 'star': {
+          const cx = (a[0] + b[0]) / 2;
+          const cy = (a[1] + b[1]) / 2;
+          const rx = Math.max(4, Math.abs(dx) / 2);
+          const ry = Math.max(4, Math.abs(dy) / 2);
+          const innerRatio = 0.45;
+          const verts: Array<[number, number]> = [];
+          for (let i = 0; i < 10; i++) {
+            const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+            const mult = i % 2 === 0 ? 1 : innerRatio;
+            verts.push([cx + rx * mult * Math.cos(ang), cy + ry * mult * Math.sin(ang)]);
+          }
+          const hasCustomFill = Boolean(s.fill && s.fill !== 'transparent');
+          if (hasCustomFill) {
+            ctx.fillStyle = s.fill!;
+          } else {
+            const grad = ctx.createLinearGradient(cx, cy - ry, cx, cy + ry);
+            grad.addColorStop(0, '#fde047');
+            grad.addColorStop(0.55, '#facc15');
+            grad.addColorStop(1, '#f59e0b');
+            ctx.fillStyle = grad;
+            ctx.strokeStyle = '#b45309';
+          }
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          ctx.moveTo(verts[0][0], verts[0][1]);
+          for (let i = 1; i < verts.length; i++) ctx.lineTo(verts[i][0], verts[i][1]);
+          ctx.closePath();
+          ctx.fill();
+          ctx.beginPath();
+          for (let i = 0; i < verts.length; i++) {
+            const p0 = verts[i];
+            const p1 = verts[(i + 1) % verts.length];
+            roughLine(ctx, p0[0], p0[1], p1[0], p1[1], rand);
+          }
+          ctx.stroke();
+          ctx.restore();
+          return;
+        }
         default:
           break;
       }
@@ -355,6 +405,9 @@ export function drawStroke(
       ctx.lineJoin = 'miter';
       ctx.lineCap = 'square';
       ctx.miterLimit = 10;
+    } else if (s.shape === 'star') {
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
     } else if (['line', 'dotted'].includes(s.shape)) {
       ctx.lineCap = 'butt';
     }
@@ -448,6 +501,36 @@ export function drawStroke(
         ctx.lineTo(b[0], b[1]);
         ctx.lineTo(a[0], b[1]);
         ctx.closePath();
+        break;
+      }
+      case 'star': {
+        const cx = (a[0] + b[0]) / 2;
+        const cy = (a[1] + b[1]) / 2;
+        const rx = Math.max(4, Math.abs(dx) / 2);
+        const ry = Math.max(4, Math.abs(dy) / 2);
+        const innerRatio = 0.45;
+        for (let i = 0; i < 10; i++) {
+          const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+          const mult = i % 2 === 0 ? 1 : innerRatio;
+          const vx = cx + rx * mult * Math.cos(ang);
+          const vy = cy + ry * mult * Math.sin(ang);
+          if (i === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+        if (!s.fill || s.fill === 'transparent') {
+          const grad = ctx.createLinearGradient(cx, cy - ry, cx, cy + ry);
+          grad.addColorStop(0, '#fde047');
+          grad.addColorStop(0.55, '#facc15');
+          grad.addColorStop(1, '#f59e0b');
+          ctx.fillStyle = grad;
+          ctx.strokeStyle = '#b45309';
+          ctx.lineWidth = Math.max(1.8, Math.min(3.2, s.width));
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+          return;
+        }
         break;
       }
       default:
@@ -742,9 +825,28 @@ export function hitTestStroke(
   if (s.kind === 'stamp') {
     const x = s.x ?? 350;
     const y = s.y ?? 200;
-    const w = s.w ?? 260;
-    const h = s.h ?? 220;
-    return pt[0] >= x - 6 && pt[0] <= x + w + 6 && pt[1] >= y - 6 && pt[1] <= y + h + 6;
+    const w = Math.max(s.textBox ? 90 : 20, s.w ?? 260);
+    let h = Math.max(s.textBox ? 40 : 20, s.h ?? 220);
+    if (s.textBox) {
+      const fs = Math.max(12, Math.min(96, s.textBox.fontSize || 22));
+      const paras = (s.textBox.text || '').replace(/\r/g, '').split('\n');
+      const charsPerLine = Math.max(6, Math.floor((w - 20) / (fs * 0.56)));
+      const estLines = paras.reduce((acc, p) => acc + Math.max(1, Math.ceil(p.length / charsPerLine)), 0);
+      h = Math.max(h, estLines * fs * 1.42 + 20);
+    }
+    const pad = s.textBox ? Math.max(16, tolerance) : 8;
+    let tx = pt[0];
+    let ty = pt[1];
+    if (s.rotation) {
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      const rad = (-s.rotation * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      tx = cx + (pt[0] - cx) * cos - (pt[1] - cy) * sin;
+      ty = cy + (pt[0] - cx) * sin + (pt[1] - cy) * cos;
+    }
+    return tx >= x - pad && tx <= x + w + pad && ty >= y - pad && ty <= y + h + pad;
   }
   if (s.kind === 'shape' && s.points.length >= 2) {
     const a = s.points[0];
