@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, EyeOff, Plus, Trash2, X } from 'lucide-react';
+import { Eye, EyeOff, Maximize2, Minimize2, Plus, Trash2, X } from 'lucide-react';
 import { InkStroke, PALETTE } from '../../types';
 import { svgToDataUrl } from '../../lib/inkEngine';
 import { evaluateMath } from '../../lib/mathEval';
@@ -352,6 +352,9 @@ export const MathLab: React.FC<MathLabProps> = ({
   const [frameDark, setFrameDark] = useState(darkInkBg);
   const [includeAxes, setIncludeAxes] = useState(true);
   const [degPlot, setDegPlot] = useState(false);
+  const [frameW, setFrameW] = useState(560);
+  const [frameH, setFrameH] = useState(380);
+  const [expanded, setExpanded] = useState(false);
   const [err, setErr] = useState('');
 
   useEffect(() => {
@@ -381,8 +384,8 @@ export const MathLab: React.FC<MathLabProps> = ({
   }, [xMin, xMax, yMin, yMax]);
 
   const buildPlotFrameSvg = useMemo(() => {
-    const W = 560;
-    const H = 380;
+    const W = Math.max(320, Math.min(1200, Math.round(frameW)));
+    const H = Math.max(220, Math.min(900, Math.round(frameH)));
     const padL = 42;
     const padR = 20;
     const padT = 22;
@@ -515,7 +518,7 @@ export const MathLab: React.FC<MathLabProps> = ({
       <text x="${W - padR}" y="${H - 10}" text-anchor="end" font-size="9" font-family="IBM Plex Mono,monospace" fill="${tickCol}">${degPlot ? 'DEG' : 'RAD'} · x:[${xmin},${xmax}] y:[${ymin},${ymax}]</text>
     </svg>`;
     return { svg, validCount, W, H };
-  }, [plots, safeBounds, showGrid, showLegend, frameDark, degPlot]);
+  }, [plots, safeBounds, showGrid, showLegend, frameDark, degPlot, frameW, frameH]);
 
   const handleAddFramedGraph = () => {
     setErr('');
@@ -753,33 +756,113 @@ export const MathLab: React.FC<MathLabProps> = ({
 
   if (panel === 'graph') {
     const previewUrl = svgToDataUrl(buildPlotFrameSvg.svg);
+    const SIZE_PRESETS: Array<[string, number, number]> = [
+      ['S', 420, 290],
+      ['M', 560, 380],
+      ['L', 760, 500],
+      ['XL', 920, 600],
+    ];
     return (
-      <div className="no-print fixed right-4 top-20 z-40 max-h-[84vh] w-[420px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-        <div className="mb-2.5 flex items-center justify-between">
+      <div
+        className={`no-print fixed z-40 overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-700 dark:bg-slate-900 ${
+          expanded
+            ? 'inset-4 m-auto max-h-[92vh] w-auto max-w-[1040px]'
+            : 'right-4 top-20 max-h-[84vh] w-[420px] max-w-[calc(100vw-24px)]'
+        }`}
+      >
+        <div className="mb-2.5 flex items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Multi-Graph Preview Frame
             </h3>
             <p className="text-[10px] text-slate-500">
-              Plot multiple curves with custom colors, then add as a frame or onto board axes
+              Plot multiple curves, resize the frame, then add to board or onto axes
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="flex items-center gap-1 rounded border border-slate-200 px-1.5 py-1 text-[10px] font-semibold text-slate-600 hover:border-[#7c1627] hover:text-[#7c1627] dark:border-slate-700 dark:text-slate-300"
+              title={expanded ? 'Compact panel' : 'Expand graph preview'}
+            >
+              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">{expanded ? 'Compact' : 'Big View'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Dedicated Separate Live Graph Frame Preview */}
-        <div className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-inner dark:border-slate-700 dark:bg-slate-950">
+        <div className="mb-2.5 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-inner dark:border-slate-700 dark:bg-slate-950">
           <img
             src={previewUrl}
             alt="Multi-graph live preview frame"
-            className="block h-auto w-full rounded-lg"
+            className={`mx-auto block rounded-lg object-contain ${expanded ? 'max-h-[52vh] w-auto' : 'h-auto w-full'}`}
           />
+        </div>
+
+        {/* Graph Frame Size Controls */}
+        <div className="mb-2.5 rounded-lg border border-slate-200 bg-slate-50/80 p-2 dark:border-slate-700 dark:bg-slate-950/60">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-bold text-slate-700 dark:text-slate-200">
+              Frame Size ({frameW} × {frameH} px)
+            </span>
+            <div className="flex items-center gap-1">
+              {SIZE_PRESETS.map(([lbl, pw, ph]) => {
+                const active = frameW === pw && frameH === ph;
+                return (
+                  <button
+                    key={lbl}
+                    type="button"
+                    onClick={() => {
+                      setFrameW(pw);
+                      setFrameH(ph);
+                    }}
+                    className={`rounded border px-2 py-0.5 text-[10px] font-bold transition ${
+                      active
+                        ? 'border-[#7c1627] bg-[#7c1627] text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:border-[#7c1627] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-600 dark:text-slate-300">
+            <label className="flex items-center gap-1.5">
+              <span className="w-7 font-semibold">W</span>
+              <input
+                type="range"
+                min={360}
+                max={1000}
+                step={20}
+                value={frameW}
+                onChange={(e) => setFrameW(Number(e.target.value))}
+                className="flex-1 accent-[#7c1627]"
+              />
+            </label>
+            <label className="flex items-center gap-1.5">
+              <span className="w-7 font-semibold">H</span>
+              <input
+                type="range"
+                min={240}
+                max={760}
+                step={20}
+                value={frameH}
+                onChange={(e) => setFrameH(Number(e.target.value))}
+                className="flex-1 accent-[#7c1627]"
+              />
+            </label>
+          </div>
         </div>
 
         {detected.length > 0 && (
