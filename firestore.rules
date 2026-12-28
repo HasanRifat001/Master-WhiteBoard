@@ -288,10 +288,15 @@ service cloud.firestore {
     // ---- Digital Teaching Boards ----
     match /boards/{boardId} {
       allow get: if isVerifiedUser() && isValidId(boardId) && (
-        existing().ownerId == request.auth.uid
-        || existing().shareMode in ['link-view', 'link-edit']
-        || (request.auth.token.email is string
-            && request.auth.token.email.lower() in existing().collaboratorEmails)
+        (resource == null
+          && request.auth.uid.size() >= 12
+          && boardId.matches('^board_' + request.auth.uid[0:12] + '_.+$'))
+        || (resource != null && (
+          existing().ownerId == request.auth.uid
+          || existing().shareMode in ['link-view', 'link-edit']
+          || (request.auth.token.email is string
+              && request.auth.token.email.lower() in existing().collaboratorEmails)
+        ))
       );
       allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
       allow create: if isVerifiedUser()

@@ -85,6 +85,57 @@ function stripLargeBase64FromStrokes(strokes: InkStroke[]): {
   return { compact, oversizedAssets };
 }
 
+/**
+ * Firestore forbids both `undefined` field values and nested arrays (`InkPoint[]` = `[x, y, w?][]`).
+ * Convert strokes to plain objects without undefined keys and flatten points into `{ x, y, w? }`.
+ */
+function serializeStrokesForFirestore(strokes: InkStroke[]): Array<Record<string, unknown>> {
+  return (strokes || []).slice(0, MAX_STROKES_INLINE).map((stroke) => {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(stroke)) {
+      if (v === undefined) continue;
+      if (typeof v === 'number' && !Number.isFinite(v)) continue;
+      if (k === 'points') continue;
+      clean[k] = v;
+    }
+    const pts = Array.isArray(stroke.points)
+      ? stroke.points
+          .filter((p): p is [number, number, number?] => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+          .map((p) => {
+            const obj: { x: number; y: number; w?: number } = { x: p[0], y: p[1] };
+            if (typeof p[2] === 'number' && Number.isFinite(p[2])) {
+              obj.w = p[2];
+            }
+            return obj;
+          })
+      : [];
+    clean.points = pts;
+    return clean;
+  });
+}
+
+function deserializeStrokesFromFirestore(raw: unknown): InkStroke[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => {
+    const obj = (item || {}) as Record<string, unknown>;
+    const rawPts = Array.isArray(obj.points) ? obj.points : [];
+    const points = rawPts.map((pt) => {
+      if (Array.isArray(pt)) {
+        return pt.length >= 3 && typeof pt[2] === 'number'
+          ? ([Number(pt[0]) || 0, Number(pt[1]) || 0, pt[2]] as [number, number, number])
+          : ([Number(pt[0]) || 0, Number(pt[1]) || 0] as [number, number]);
+      }
+      const p = (pt || {}) as { x?: unknown; y?: unknown; w?: unknown };
+      const x = Number(p.x) || 0;
+      const y = Number(p.y) || 0;
+      return typeof p.w === 'number' && Number.isFinite(p.w)
+        ? ([x, y, p.w] as [number, number, number])
+        : ([x, y] as [number, number]);
+    });
+    return { ...(obj as unknown as InkStroke), points };
+  });
+}
+
 export async function uploadAssetDataUrl(
   boardId: string,
   assetId: string,
@@ -170,39 +221,65 @@ export async function ensureBoardMeta(
   const uid = requireUid();
   const safeBoard = sanitizeId(boardId);
   const path = `boards/${safeBoard}`;
+  const boardRef = doc(db, 'boards', safeBoard);
+  const cleanTitle = (title || `${subject} Board`).slice(0, MAX_TITLE_LEN);
+  const nowMs = Date.now();
+  const safePageCount = Math.max(0, Math.min(500, Math.round(pageCount)));
+
+  const createPayload = {
+    ownerId: uid,
+    title: cleanTitle,
+    subject,
+    shareMode: 'private' as const,
+    collaboratorEmails: [] as string[],
+    pageCount: safePageCount,
+    deletedAt: 0,
+    updatedAtMs: nowMs,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  let snapExists = false;
+  let existingData: Omit<CloudBoardMeta, 'id'> | null = null;
+  let getFailed = false;
   try {
-    const boardRef = doc(db, 'boards', safeBoard);
     const snap = await getDoc(boardRef);
-    const cleanTitle = (title || `${subject} Board`).slice(0, MAX_TITLE_LEN);
-    const nowMs = Date.now();
-    if (!snap.exists()) {
-      const payload = {
-        ownerId: uid,
-        title: cleanTitle,
-        subject,
-        shareMode: 'private' as const,
-        collaboratorEmails: [] as string[],
-        pageCount: Math.max(0, Math.min(500, pageCount)),
-        deletedAt: 0,
-        updatedAtMs: nowMs,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      await setDoc(boardRef, payload);
-      return { id: safeBoard, ...payload };
+    snapExists = snap.exists();
+    if (snapExists) {
+      existingData = snap.data() as Omit<CloudBoardMeta, 'id'>;
     }
-    const existing = snap.data() as Omit<CloudBoardMeta, 'id'>;
-    if (existing.ownerId === uid) {
+  } catch {
+    // Non-existent board doc read can be rejected before rules finish propagating; attempt create directly.
+    getFailed = true;
+  }
+
+  if (!snapExists) {
+    try {
+      await setDoc(boardRef, createPayload);
+      return { id: safeBoard, ...createPayload };
+    } catch (err) {
+      handleFirestoreError(err, getFailed ? OperationType.WRITE : OperationType.CREATE, path);
+    }
+  }
+
+  try {
+    if (existingData && existingData.ownerId === uid) {
       await updateDoc(boardRef, {
         title: cleanTitle,
-        pageCount: Math.max(0, Math.min(500, pageCount)),
+        pageCount: safePageCount,
         updatedAtMs: nowMs,
         updatedAt: serverTimestamp(),
       });
     }
-    return { id: safeBoard, ...existing, title: cleanTitle, pageCount, updatedAtMs: nowMs };
+    return {
+      id: safeBoard,
+      ...(existingData || createPayload),
+      title: cleanTitle,
+      pageCount: safePageCount,
+      updatedAtMs: nowMs,
+    };
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
@@ -307,12 +384,14 @@ export async function saveCloudPage(
     updatedBy: uid,
   };
 
+  const firestoreStrokes = serializeStrokesForFirestore(safeStrokes);
   try {
     const pageRef = doc(db, 'boards', safeBoard, 'pages', safePage);
     const existing = await getDoc(pageRef);
     if (!existing.exists()) {
       await setDoc(pageRef, {
         ...payload,
+        strokes: firestoreStrokes,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -326,7 +405,7 @@ export async function saveCloudPage(
         bgImageStoragePath: payload.bgImageStoragePath,
         darkInkBg: payload.darkInkBg,
         text: payload.text,
-        strokes: payload.strokes,
+        strokes: firestoreStrokes,
         assetPaths: payload.assetPaths,
         audioStoragePath: payload.audioStoragePath,
         bookmarked: payload.bookmarked,
@@ -349,10 +428,14 @@ export async function listCloudPages(boardId: string): Promise<CloudBoardPage[]>
   try {
     const q = query(collection(db, 'boards', safeBoard, 'pages'), orderBy('order', 'asc'), limit(100));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<CloudBoardPage, 'id'>),
-    }));
+    return snap.docs.map((d) => {
+      const data = d.data() as Omit<CloudBoardPage, 'id'>;
+      return {
+        id: d.id,
+        ...data,
+        strokes: deserializeStrokesFromFirestore(data.strokes),
+      };
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -423,7 +506,10 @@ export async function saveCloudVersionSnapshot(
   };
 
   try {
-    await setDoc(doc(db, 'boards', safeBoard, 'versions', verId), payload);
+    await setDoc(doc(db, 'boards', safeBoard, 'versions', verId), {
+      ...payload,
+      inlineStrokes: serializeStrokesForFirestore(payload.inlineStrokes),
+    });
     return { id: verId, ...payload };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
@@ -441,10 +527,14 @@ export async function listCloudVersionSnapshots(boardId: string): Promise<CloudV
       limit(30)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<CloudVersionSnapshot, 'id'>),
-    }));
+    return snap.docs.map((d) => {
+      const data = d.data() as Omit<CloudVersionSnapshot, 'id'>;
+      return {
+        id: d.id,
+        ...data,
+        inlineStrokes: deserializeStrokesFromFirestore(data.inlineStrokes),
+      };
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
